@@ -115,10 +115,34 @@ extension AppModel {
             setImportReport(report)
             setBanner(
                 "Imported \(report.claudeCliImported) Claude CLI, "
-                    + "\(report.claudeDesktopImported) Claude Desktop, \(report.codexImported) Codex"
+                    + "\(report.claudeDesktopImported) Desktop, \(report.codexImported) Codex, "
+                    + "\(report.antigravityImported) Antigravity, \(report.grokBuildImported) Grok Build"
             )
             await reloadDashboardAsync()
             await refreshUsage(force: true)
+        } catch {
+            setError(formatError(error))
+        }
+    }
+
+    public func redeemReset(provider: Provider, accountId: String, creditId: String?) async {
+        guard let core else { return }
+        setError(nil)
+        do {
+            let outcome = try await Task.detached(priority: .userInitiated) {
+                try core.redeemRateLimitReset(
+                    provider: provider,
+                    accountQuery: accountId,
+                    creditId: creditId
+                )
+            }.value
+            setBanner(
+                "\(Presentation.providerName(provider)) (\(outcome.accountLabel)): \(outcome.message)"
+            )
+            await reloadDashboardAsync()
+            if outcome.code == "reset" {
+                await refreshUsage(provider: provider, force: true)
+            }
         } catch {
             setError(formatError(error))
         }
@@ -144,7 +168,7 @@ extension AppModel {
         var pinned = snapshot.settings.pinnedProviders
         if let idx = pinned.firstIndex(of: provider) {
             pinned.remove(at: idx)
-        } else if pinned.count < 3 {
+        } else {
             pinned.append(provider)
         }
         applySettings(

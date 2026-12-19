@@ -20,6 +20,7 @@ use crate::model::{
     AccountRecord, ImportReport, PersistedState, Provider, QuotaWindow, QuotaWindowKind,
     UsageSnapshot, UsageStatus,
 };
+use crate::providers::adapter_for;
 use crate::providers::claude::{CLAUDE_DESKTOP_LOGIN_FILES, claude_keychain_service};
 use crate::providers::codex::extract_codex_metadata;
 use crate::reserve::{next_reset_iso, tightest_remaining};
@@ -85,6 +86,8 @@ pub fn run_all_importers(
         claude_cli_imported: 0,
         claude_desktop_imported: 0,
         codex_imported: 0,
+        antigravity_imported: 0,
+        grok_build_imported: 0,
         skipped_existing: 0,
         warnings: Vec::new(),
     };
@@ -92,8 +95,60 @@ pub fn run_all_importers(
     import_cswap(paths, keychain, state, &mut report)?;
     import_cdswap(paths, state, &mut report)?;
     import_codex_auth(paths, keychain, state, &mut report)?;
+    import_active_provider_if_empty(paths, keychain, state, Provider::Antigravity, &mut report);
+    import_active_provider_if_empty(paths, keychain, state, Provider::GrokBuild, &mut report);
 
     Ok(report)
+}
+
+fn import_active_provider_if_empty(
+    paths: &StorePaths,
+    keychain: &dyn KeychainStore,
+    state: &mut PersistedState,
+    provider: Provider,
+    report: &mut ImportReport,
+) {
+    if state.accounts.iter().any(|a| a.provider == provider) {
+        report.skipped_existing += 1;
+        return;
+    }
+
+    let seed = format!("{}-current", provider.slug());
+    let slot_id = make_unique_slot_id(&state.accounts, provider, &seed);
+    let adapter = adapter_for(provider);
+    let Ok(meta) = adapter.capture_current(paths, keychain, &slot_id) else {
+        return;
+    };
+
+    let label = meta
+        .suggested_label
+        .clone()
+        .or_else(|| meta.email.clone())
+        .unwrap_or_else(|| format!("{} Current", provider.display_name()));
+
+    let now = now_iso();
+    state.accounts.push(AccountRecord {
+        id: slot_id,
+        provider,
+        label,
+        email: meta.email,
+        external_account_id: meta.external_account_id,
+        plan_name: meta.plan_name,
+        reserve_floor_percent: 0,
+        manual_reset_at_iso: None,
+        is_active: true,
+        captured_at_iso: now.clone(),
+        last_used_at_iso: Some(now),
+        usage: UsageSnapshot::default(),
+        last_notified_reset_key: None,
+        alert_armed: true,
+    });
+
+    match provider {
+        Provider::Antigravity => report.antigravity_imported += 1,
+        Provider::GrokBuild => report.grok_build_imported += 1,
+        Provider::Claude | Provider::Codex => {}
+    }
 }
 
 fn make_unique_slot_id(accounts: &[AccountRecord], provider: Provider, seed: &str) -> String {
@@ -485,6 +540,8 @@ fn import_codex_auth(
                     .or_else(|| acct.plan.clone()),
                 error_message: None,
                 backoff_until_iso: None,
+                available_resets_count: 0,
+                reset_credits: Vec::new(),
             }
         };
 

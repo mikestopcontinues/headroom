@@ -54,18 +54,20 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Pinned Menu Bar Meters (up to 3)") {
+            Section("Pinned Menu Bar Meters") {
                 ForEach(model.snapshot.providers, id: \.provider) { card in
                     let pinned = model.snapshot.settings.pinnedProviders.contains(card.provider)
                     Toggle(
-                        "\(Presentation.providerName(card.provider)) "
-                            + "(\(Presentation.providerGlyph(card.provider)))",
                         isOn: Binding(
                             get: { pinned },
                             set: { _ in model.togglePinnedProvider(card.provider) }
                         )
-                    )
-                    .disabled(!pinned && model.snapshot.settings.pinnedProviders.count >= 3)
+                    ) {
+                        HStack(spacing: 7) {
+                            ProviderIconView(provider: card.provider, size: 16)
+                            Text(Presentation.providerName(card.provider))
+                        }
+                    }
                 }
             }
         }
@@ -77,8 +79,11 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(model.snapshot.providers, id: \.provider) { card in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(Presentation.providerName(card.provider))
-                            .font(.headline)
+                        HStack(spacing: 7) {
+                            ProviderIconView(provider: card.provider, size: 18)
+                            Text(Presentation.providerName(card.provider))
+                                .font(.headline)
+                        }
 
                         if card.accounts.isEmpty {
                             Text("No enrolled accounts.")
@@ -105,8 +110,8 @@ struct SettingsView: View {
 
             Text(
                 "Imports saved accounts non-destructively from ~/.claude-swap-backup (cswap), "
-                    + "~/.local/state/cdswap/logins (cdswap), and ~/.codex/accounts (codex-auth). "
-                    + "Existing accounts in AI Swap are skipped cleanly."
+                    + "~/.local/state/cdswap/logins (cdswap), and ~/.codex/accounts (codex-auth), "
+                    + "and captures your active Antigravity and Grok Build logins if not yet enrolled."
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -122,6 +127,8 @@ struct SettingsView: View {
                         Text("Claude CLI imported: \(report.claudeCliImported)")
                         Text("Claude Desktop imported: \(report.claudeDesktopImported)")
                         Text("Codex imported: \(report.codexImported)")
+                        Text("Antigravity imported: \(report.antigravityImported)")
+                        Text("Grok Build imported: \(report.grokBuildImported)")
                         Text("Skipped existing: \(report.skippedExisting)")
                         ForEach(report.warnings, id: \.self) { warning in
                             Text("• \(warning)")

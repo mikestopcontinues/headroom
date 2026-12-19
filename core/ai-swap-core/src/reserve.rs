@@ -195,6 +195,8 @@ mod tests {
                 plan_name: Some("Max".to_owned()),
                 error_message: None,
                 backoff_until_iso: None,
+                available_resets_count: 0,
+                reset_credits: Vec::new(),
             },
             last_notified_reset_key: None,
             alert_armed: true,

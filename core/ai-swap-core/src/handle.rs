@@ -7,7 +7,8 @@ use crate::error::{CoreError, CoreResult};
 use crate::importers::run_all_importers;
 use crate::model::{
     AccountRecord, AccountView, AppSettings, DashboardSnapshot, ImportReport, PersistedState,
-    Provider, ProviderCard, ReserveAlert, ReserveHealth, RexPaneInfo, SwitchOutcome, UsageSnapshot,
+    Provider, ProviderCard, ReserveAlert, ReserveHealth, ResetOutcome, RexPaneInfo, SwitchOutcome,
+    UsageSnapshot,
 };
 use crate::process::{DEFAULT_QUIT_TIMEOUT, MacOsProcessController, ProcessController};
 use crate::providers::adapter_for;
@@ -659,7 +660,13 @@ impl AiSwapCore {
 
     pub fn update_settings(&self, mut settings: AppSettings) -> CoreResult<AppSettings> {
         settings.poll_interval_minutes = settings.poll_interval_minutes.clamp(1, 60);
-        settings.pinned_providers.truncate(3);
+        let mut deduped = Vec::with_capacity(settings.pinned_providers.len());
+        for provider in settings.pinned_providers {
+            if !deduped.contains(&provider) {
+                deduped.push(provider);
+            }
+        }
+        settings.pinned_providers = deduped;
         self.with_locked_store(|_state, current| {
             *current = settings.clone();
             Ok((settings, false, true))
@@ -675,6 +682,30 @@ impl AiSwapCore {
 
     pub fn cli_login_command(&self, provider: Provider) -> String {
         adapter_for(provider).cli_login_command().join(" ")
+    }
+
+    pub fn redeem_rate_limit_reset(
+        &self,
+        provider: Provider,
+        account_query: String,
+        credit_id: Option<String>,
+    ) -> CoreResult<ResetOutcome> {
+        let account = self.with_locked_store(|state, _settings| {
+            let idx = Self::find_account_index(&state.accounts, provider, &account_query)?;
+            Ok((state.accounts[idx].clone(), false, false))
+        })?;
+
+        let outcome = self.usage.redeem_reset(
+            &self.paths,
+            self.keychain.as_ref(),
+            &account,
+            credit_id.as_deref(),
+        )?;
+
+        if outcome.code == "reset" {
+            let _ = self.refresh_usage(Some(provider), true);
+        }
+        Ok(outcome)
     }
 }
 
@@ -812,7 +843,26 @@ mod tests {
                 plan_name: Some("Pro".to_owned()),
                 error_message: None,
                 backoff_until_iso: None,
+                available_resets_count: 3,
+                reset_credits: Vec::new(),
             }
+        }
+
+        fn redeem_reset(
+            &self,
+            _paths: &StorePaths,
+            _keychain: &dyn KeychainStore,
+            account: &AccountRecord,
+            _credit_id: Option<&str>,
+        ) -> CoreResult<ResetOutcome> {
+            Ok(ResetOutcome {
+                provider: account.provider,
+                account_id: account.id.clone(),
+                account_label: account.label.clone(),
+                code: "reset".to_owned(),
+                message: "Reset applied".to_owned(),
+                remaining_resets_count: Some(2),
+            })
         }
     }
 

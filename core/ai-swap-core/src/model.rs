@@ -140,6 +140,27 @@ pub enum UsageStatus {
     Unavailable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ResetCredit {
+    pub id: String,
+    pub program: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
+    pub expires_at_iso: Option<String>,
+    pub resets_left: u32,
+    pub usable_now: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ResetOutcome {
+    pub provider: Provider,
+    pub account_id: String,
+    pub account_label: String,
+    pub code: String,
+    pub message: String,
+    pub remaining_resets_count: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct UsageSnapshot {
     pub status: UsageStatus,
@@ -150,6 +171,10 @@ pub struct UsageSnapshot {
     pub plan_name: Option<String>,
     pub error_message: Option<String>,
     pub backoff_until_iso: Option<String>,
+    #[serde(default)]
+    pub available_resets_count: u32,
+    #[serde(default)]
+    pub reset_credits: Vec<ResetCredit>,
 }
 
 impl Default for UsageSnapshot {
@@ -163,6 +188,8 @@ impl Default for UsageSnapshot {
             plan_name: None,
             error_message: None,
             backoff_until_iso: None,
+            available_resets_count: 0,
+            reset_credits: Vec::new(),
         }
     }
 }
@@ -291,6 +318,8 @@ pub struct ImportReport {
     pub claude_cli_imported: u32,
     pub claude_desktop_imported: u32,
     pub codex_imported: u32,
+    pub antigravity_imported: u32,
+    pub grok_build_imported: u32,
     pub skipped_existing: u32,
     pub warnings: Vec<String>,
 }

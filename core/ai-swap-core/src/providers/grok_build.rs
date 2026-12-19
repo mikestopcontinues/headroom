@@ -36,6 +36,10 @@ pub fn extract_grok_metadata(auth_json: &str) -> CapturedMetadata {
             .or_else(|| entry.get("user_email"))
             .and_then(Value::as_str)
             .map(ToOwned::to_owned);
+        meta.plan_name = entry
+            .get("auth_mode")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
         meta.suggested_label.clone_from(&meta.email);
     }
     meta

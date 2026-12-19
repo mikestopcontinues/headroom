@@ -34,7 +34,9 @@ private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
                 fetchedAtIso: "2026-12-19T12:00:00Z",
                 planName: "Max",
                 errorMessage: nil,
-                backoffUntilIso: nil
+                backoffUntilIso: nil,
+                availableResetsCount: 3,
+                resetCredits: []
             ),
             reserveHealth: .healthy,
             tightestRemainingPercent: 78.0,
@@ -128,11 +130,27 @@ private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
             claudeCliImported: 2,
             claudeDesktopImported: 2,
             codexImported: 1,
+            antigravityImported: 1,
+            grokBuildImported: 1,
             skippedExisting: 0,
             warnings: []
         )
     }
     func cliLoginCommand(provider: Provider) -> String { "claude auth login" }
+    func redeemRateLimitReset(
+        provider: Provider,
+        accountQuery: String,
+        creditId: String?
+    ) throws -> ResetOutcome {
+        ResetOutcome(
+            provider: provider,
+            accountId: accountQuery,
+            accountLabel: "Personal",
+            code: "reset",
+            message: "Reset applied",
+            remainingResetsCount: 2
+        )
+    }
 }
 
 private final class FakeNotifications: NotificationDispatching, @unchecked Sendable {
@@ -172,7 +190,7 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
 }
 
 @MainActor
-@Test func refreshDispatchesReserveAlertsAndPinningCapsAtThree() async {
+@Test func refreshDispatchesReserveAlertsAndAllowsPinningAllProviders() async {
     let core = FakeCore()
     let notifications = FakeNotifications()
     let login = FakeLoginItem()
@@ -202,8 +220,8 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     model.togglePinnedProvider(.codex)
     model.togglePinnedProvider(.antigravity)
     model.togglePinnedProvider(.grokBuild)
-    #expect(model.snapshot.settings.pinnedProviders.count == 3)
-    #expect(model.pinnedMenuBarMeters.first?.text == "C 78%")
+    #expect(model.snapshot.settings.pinnedProviders.count == 4)
+    #expect(model.pinnedMenuBarSummaryText == "C 78%")
 
     model.setLaunchAtLogin(true)
     #expect(login.lastValue == true)

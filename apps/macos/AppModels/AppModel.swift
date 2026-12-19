@@ -109,17 +109,22 @@ public final class AppModel {
     }
 
     public var pinnedMenuBarMeters: [(provider: Provider, text: String, health: ReserveHealth)] {
-        snapshot.settings.pinnedProviders.compactMap { provider in
-            guard let card = snapshot.providers.first(where: { $0.provider == provider }) else {
-                return nil
-            }
+        let pinnedSet = Set(snapshot.settings.pinnedProviders)
+        return snapshot.providers.compactMap { card in
+            guard pinnedSet.contains(card.provider) else { return nil }
             let active = card.accounts.first(where: \.isActive)
             let text = Presentation.pinnedMeterText(
-                provider: provider,
+                provider: card.provider,
                 remainingPercent: active?.tightestRemainingPercent
             )
-            return (provider: provider, text: text, health: card.worstHealth)
+            return (provider: card.provider, text: text, health: card.worstHealth)
         }
+    }
+
+    public var pinnedMenuBarSummaryText: String? {
+        let meters = pinnedMenuBarMeters
+        guard !meters.isEmpty else { return nil }
+        return meters.map(\.text).joined(separator: " · ")
     }
 
     public func reloadDashboard() {

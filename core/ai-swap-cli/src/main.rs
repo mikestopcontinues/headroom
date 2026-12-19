@@ -96,6 +96,13 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Redeem a banked rate-limit reset credit for an account
+    Reset {
+        provider: ProviderArg,
+        account: String,
+        #[arg(long)]
+        credit_id: Option<String>,
+    },
     /// Remove a saved account slot from the vault
     Delete {
         provider: ProviderArg,
@@ -271,10 +278,12 @@ fn main() -> Result<()> {
         Commands::Import => {
             let report = core.import_existing_switchers()?;
             println!(
-                "Import complete: {} Claude CLI, {} Claude Desktop, {} Codex ({} skipped)",
+                "Import complete: {} Claude CLI, {} Claude Desktop, {} Codex, {} Antigravity, {} Grok Build ({} skipped)",
                 report.claude_cli_imported,
                 report.claude_desktop_imported,
                 report.codex_imported,
+                report.antigravity_imported,
+                report.grok_build_imported,
                 report.skipped_existing
             );
             for w in &report.warnings {
@@ -314,6 +323,20 @@ fn main() -> Result<()> {
                     );
                 }
             }
+        }
+        Commands::Reset {
+            provider,
+            account,
+            credit_id,
+        } => {
+            let outcome = core.redeem_rate_limit_reset(provider.into(), account, credit_id)?;
+            println!(
+                "{} ({}): {} [{}]",
+                outcome.provider.display_name(),
+                outcome.account_label,
+                outcome.message,
+                outcome.code
+            );
         }
         Commands::Delete { provider, account } => {
             core.delete_account(provider.into(), account.clone())?;
@@ -355,8 +378,13 @@ fn print_dashboard(dash: &ai_swap_core::model::DashboardSnapshot) {
                 .next_reset_at_iso
                 .as_deref()
                 .map_or_else(String::new, |r| format!(" | resets {r}"));
+            let resets_avail = if acct.usage.available_resets_count > 0 {
+                format!(" | Reset ({})", acct.usage.available_resets_count)
+            } else {
+                String::new()
+            };
             println!(
-                "  {marker} {} [{}]: {rem}{floor}{reset}",
+                "  {marker} {} [{}]: {rem}{floor}{reset}{resets_avail}",
                 acct.label,
                 health_badge(acct.reserve_health)
             );

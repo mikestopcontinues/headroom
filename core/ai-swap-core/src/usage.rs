@@ -14,14 +14,19 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::error::CoreResult;
 use crate::model::{
-    AccountRecord, Provider, QuotaWindow, QuotaWindowKind, UsageSnapshot, UsageStatus,
+    AccountRecord, Provider, QuotaWindow, QuotaWindowKind, ResetOutcome, UsageSnapshot, UsageStatus,
 };
 use crate::process::resolve_cli_binary;
 use crate::providers::claude::claude_keychain_service;
 use crate::providers::codex::codex_auth_path;
 use crate::providers::grok_build::grok_auth_path;
 use crate::reserve::{next_reset_iso, tightest_remaining};
+use crate::resets::{
+    CLAUDE_CODE_USER_AGENT, fetch_codex_reset_credits, fetch_grok_reset_credits,
+    parse_claude_reset_credits, parse_codex_reset_credits, redeem_reset_for_account,
+};
 use crate::store::{KeychainStore, StorePaths, current_username, vault_keychain_service};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(12);
@@ -36,6 +41,14 @@ pub trait UsageFetcher: Send + Sync {
         force: bool,
         min_ttl_minutes: u32,
     ) -> UsageSnapshot;
+
+    fn redeem_reset(
+        &self,
+        paths: &StorePaths,
+        keychain: &dyn KeychainStore,
+        account: &AccountRecord,
+        credit_id: Option<&str>,
+    ) -> CoreResult<ResetOutcome>;
 }
 
 #[derive(Debug)]
@@ -101,6 +114,8 @@ impl LiveUsageFetcher {
             plan_name: previous.plan_name.clone(),
             error_message: Some(message),
             backoff_until_iso: backoff_until,
+            available_resets_count: previous.available_resets_count,
+            reset_credits: previous.reset_credits.clone(),
         }
     }
 
@@ -148,9 +163,10 @@ impl LiveUsageFetcher {
 
         let resp = self
             .client
-            .get("https://api.anthropic.com/api/oauth/usage")
+            .get("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&at_wall=1&skip_spend=1")
             .bearer_auth(access_token)
             .header("anthropic-beta", "oauth-2025-04-20")
+            .header("User-Agent", CLAUDE_CODE_USER_AGENT)
             .send();
 
         match resp {
@@ -253,16 +269,16 @@ impl LiveUsageFetcher {
             );
         };
 
+        let acct_id = val
+            .get("tokens")
+            .and_then(|t| t.get("account_id"))
+            .and_then(Value::as_str);
         let mut req = self
             .client
             .get("https://chatgpt.com/backend-api/wham/usage")
             .bearer_auth(token);
-        if let Some(acct_id) = val
-            .get("tokens")
-            .and_then(|t| t.get("account_id"))
-            .and_then(Value::as_str)
-        {
-            req = req.header("ChatGPT-Account-Id", acct_id);
+        if let Some(id) = acct_id {
+            req = req.header("ChatGPT-Account-Id", id);
         }
 
         match req.send() {
@@ -281,7 +297,13 @@ impl LiveUsageFetcher {
             }
             Ok(r) if r.status().is_success() => match r.json::<Value>() {
                 Ok(json) => {
-                    parse_codex_usage_json(&json, now, account.manual_reset_at_iso.as_deref())
+                    let details = fetch_codex_reset_credits(&self.client, token, acct_id);
+                    let mut snap =
+                        parse_codex_usage_json(&json, now, account.manual_reset_at_iso.as_deref());
+                    let (count, credits) = parse_codex_reset_credits(&json, details.as_ref());
+                    snap.available_resets_count = count;
+                    snap.reset_credits = credits;
+                    snap
                 }
                 Err(err) => Self::preserve_with_error(
                     &account.usage,
@@ -440,12 +462,17 @@ impl LiveUsageFetcher {
                         .filter(|mr| mr.status().is_success())
                         .and_then(|mr| mr.json::<Value>().ok());
 
-                    parse_grok_usage_json(
+                    let mut snap = parse_grok_usage_json(
                         &credits_json,
                         monthly_json.as_ref(),
                         now,
                         account.manual_reset_at_iso.as_deref(),
-                    )
+                    );
+                    let (resets_count, reset_credits) =
+                        fetch_grok_reset_credits(&self.client, &token);
+                    snap.available_resets_count = resets_count;
+                    snap.reset_credits = reset_credits;
+                    snap
                 }
                 Err(err) => Self::preserve_with_error(
                     &account.usage,
@@ -502,6 +529,16 @@ impl UsageFetcher for LiveUsageFetcher {
             Provider::GrokBuild => self.fetch_grok_build(paths, keychain, account, now),
         }
     }
+
+    fn redeem_reset(
+        &self,
+        paths: &StorePaths,
+        keychain: &dyn KeychainStore,
+        account: &AccountRecord,
+        credit_id: Option<&str>,
+    ) -> CoreResult<ResetOutcome> {
+        redeem_reset_for_account(&self.client, paths, keychain, account, credit_id)
+    }
 }
 
 fn extract_claude_access_token(raw: &str) -> Option<String> {
@@ -519,7 +556,8 @@ fn extract_grok_access_token(raw: &str) -> Option<String> {
     };
     for entry in map.values() {
         if let Some(tok) = entry
-            .get("access_token")
+            .get("key")
+            .or_else(|| entry.get("access_token"))
             .or_else(|| entry.get("accessToken"))
             .or_else(|| entry.get("token"))
             .and_then(Value::as_str)
@@ -567,6 +605,7 @@ pub fn parse_claude_usage_json(
 
     let tightest = tightest_remaining(&windows);
     let next_reset = next_reset_iso(&windows, manual_reset);
+    let (available_resets_count, reset_credits) = parse_claude_reset_credits(json);
     UsageSnapshot {
         status: if windows.is_empty() {
             UsageStatus::Unavailable
@@ -580,6 +619,8 @@ pub fn parse_claude_usage_json(
         plan_name: None,
         error_message: None,
         backoff_until_iso: None,
+        available_resets_count,
+        reset_credits,
     }
 }
 
@@ -658,6 +699,7 @@ pub fn parse_codex_usage_json(
         .map(ToOwned::to_owned);
     let tightest = tightest_remaining(&windows);
     let next_reset = next_reset_iso(&windows, manual_reset);
+    let (available_resets_count, reset_credits) = parse_codex_reset_credits(json, None);
     UsageSnapshot {
         status: if windows.is_empty() {
             UsageStatus::Unavailable
@@ -671,6 +713,8 @@ pub fn parse_codex_usage_json(
         plan_name,
         error_message: None,
         backoff_until_iso: None,
+        available_resets_count,
+        reset_credits,
     }
 }
 
@@ -764,6 +808,8 @@ pub fn parse_agy_usage_json(
         plan_name: None,
         error_message: None,
         backoff_until_iso: None,
+        available_resets_count: 0,
+        reset_credits: Vec::new(),
     })
 }
 
@@ -834,6 +880,8 @@ pub fn parse_grok_usage_json(
             .map(ToOwned::to_owned),
         error_message: None,
         backoff_until_iso: None,
+        available_resets_count: 0,
+        reset_credits: Vec::new(),
     }
 }
 

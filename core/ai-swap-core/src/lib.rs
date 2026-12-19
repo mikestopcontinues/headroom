@@ -5,6 +5,7 @@ pub mod model;
 pub mod process;
 pub mod providers;
 pub mod reserve;
+pub mod resets;
 pub mod rex;
 pub mod store;
 pub mod usage;

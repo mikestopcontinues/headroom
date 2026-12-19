@@ -46,6 +46,15 @@ struct PopoverView: View {
                                     )
                                 }
                             },
+                            onRedeemReset: { acct, creditId in
+                                Task {
+                                    await model.redeemReset(
+                                        provider: card.provider,
+                                        accountId: acct.id,
+                                        creditId: creditId
+                                    )
+                                }
+                            },
                             onBeginCapture: {
                                 captureLabel = ""
                                 captureFloor = card.accounts.isEmpty ? 20 : 0
@@ -265,12 +274,15 @@ private struct ProviderCardView: View {
     let card: ProviderCard
     let isBusy: Bool
     let onSwitch: (AccountView) -> Void
+    let onRedeemReset: (AccountView, String?) -> Void
     let onBeginCapture: () -> Void
     let onCliLogin: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
+                ProviderIconView(provider: card.provider, size: 17)
+
                 Text(Presentation.providerName(card.provider))
                     .font(.subheadline.weight(.semibold))
 
@@ -312,7 +324,8 @@ private struct ProviderCardView: View {
                         AccountRowView(
                             account: acct,
                             isBusy: isBusy,
-                            onSelect: { onSwitch(acct) }
+                            onSelect: { onSwitch(acct) },
+                            onRedeemReset: { creditId in onRedeemReset(acct, creditId) }
                         )
                     }
                 }
@@ -327,90 +340,133 @@ private struct AccountRowView: View {
     let account: AccountView
     let isBusy: Bool
     let onSelect: () -> Void
+    let onRedeemReset: (String?) -> Void
 
     var body: some View {
-        Button {
-            if !account.isActive {
-                onSelect()
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(
-                        systemName: account.isActive
-                            ? "checkmark.circle.fill" : "circle"
-                    )
-                    .font(.system(size: 12))
-                    .foregroundStyle(account.isActive ? Color.accentColor : Color.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                if !account.isActive {
+                    onSelect()
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(
+                            systemName: account.isActive
+                                ? "checkmark.circle.fill" : "circle"
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(account.isActive ? Color.accentColor : Color.secondary)
 
-                    Text(account.label)
-                        .font(.callout.weight(account.isActive ? .semibold : .regular))
-                        .lineLimit(1)
+                        Text(account.label)
+                            .font(.callout.weight(account.isActive ? .semibold : .regular))
+                            .lineLimit(1)
 
-                    if let plan = account.planName, !plan.isEmpty {
-                        Text(plan)
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(.secondary.opacity(0.14), in: Capsule())
-                            .foregroundStyle(.secondary)
+                        if let plan = account.planName, !plan.isEmpty {
+                            Text(plan)
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(.secondary.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        Text(Presentation.formatRemainingPercent(account.tightestRemainingPercent))
+                            .font(.callout.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(healthColor(account.reserveHealth))
                     }
 
-                    Spacer()
+                    CapacityBar(
+                        remainingPercent: account.tightestRemainingPercent,
+                        reserveFloorPercent: account.reserveFloorPercent,
+                        health: account.reserveHealth
+                    )
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
 
-                    Text(Presentation.formatRemainingPercent(account.tightestRemainingPercent))
-                        .font(.callout.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(healthColor(account.reserveHealth))
+            HStack(spacing: 6) {
+                if let reset = Presentation.formatResetSummary(iso: account.nextResetAtIso) {
+                    Text(reset)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if let err = account.usage.errorMessage {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
-                CapacityBar(
-                    remainingPercent: account.tightestRemainingPercent,
-                    reserveFloorPercent: account.reserveFloorPercent,
-                    health: account.reserveHealth
-                )
+                Spacer()
 
-                HStack(spacing: 6) {
-                    if let reset = Presentation.formatResetSummary(iso: account.nextResetAtIso) {
-                        Text(reset)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    } else if let err = account.usage.errorMessage {
-                        Text(err)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                if account.reserveFloorPercent > 0 {
+                    Text("Min \(account.reserveFloorPercent)%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                if account.usage.availableResetsCount > 0 {
+                    Menu {
+                        if account.usage.resetCredits.isEmpty {
+                            Button("Redeem next available reset") {
+                                onRedeemReset(nil)
+                            }
+                        } else {
+                            ForEach(account.usage.resetCredits, id: \.id) { credit in
+                                Button {
+                                    onRedeemReset(credit.id)
+                                } label: {
+                                    Text(creditMenuLabel(credit))
+                                }
+                                .disabled(!credit.usableNow)
+                            }
+                        }
+                    } label: {
+                        Text("Reset (\(account.usage.availableResetsCount))")
+                            .font(.caption2.weight(.medium).monospacedDigit())
                     }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.mini)
+                    .fixedSize()
+                }
+            }
 
-                    Spacer()
-
-                    if account.reserveFloorPercent > 0 {
-                        Text("Min \(account.reserveFloorPercent)%")
+            if account.isActive && account.usage.windows.count > 1 {
+                HStack(spacing: 8) {
+                    ForEach(account.usage.windows.prefix(3), id: \.id) { window in
+                        let rem = Int(window.remainingPercent.rounded())
+                        Text("\(window.label): \(rem)%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
-
-                if account.isActive && account.usage.windows.count > 1 {
-                    HStack(spacing: 8) {
-                        ForEach(account.usage.windows.prefix(3), id: \.id) { window in
-                            let rem = Int(window.remainingPercent.rounded())
-                            Text("\(window.label): \(rem)%")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
             }
-            .padding(8)
-            .background(
-                account.isActive
-                    ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03),
-                in: RoundedRectangle(cornerRadius: 7)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(isBusy)
+        .padding(8)
+        .background(
+            account.isActive
+                ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03),
+            in: RoundedRectangle(cornerRadius: 7)
+        )
+    }
+
+    private func creditMenuLabel(_ credit: ResetCredit) -> String {
+        var parts = [credit.title]
+        if credit.resetsLeft > 1 {
+            parts.append("(\(credit.resetsLeft) left)")
+        }
+        if let exp = Presentation.formatResetSummary(iso: credit.expiresAtIso) {
+            let expClean = exp.replacingOccurrences(of: "Resets ", with: "Expires ")
+            parts.append("· \(expClean)")
+        }
+        if !credit.usableNow, let desc = credit.description, !desc.isEmpty {
+            parts.append("· \(desc)")
+        }
+        return parts.joined(separator: " ")
     }
 
     private func healthColor(_ health: ReserveHealth) -> Color {

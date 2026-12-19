@@ -8,13 +8,18 @@
 use std::path::PathBuf;
 
 use fs_err as fs;
+use serde_json::Value;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::Provider;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
 use crate::store::{
     KeychainStore, StorePaths, copy_file_atomic, remove_path_if_exists, replace_dir_atomic,
+    vault_keychain_service,
 };
+
+const ANTIGRAVITY_KEYCHAIN_SERVICE: &str = "gemini";
+const ANTIGRAVITY_KEYCHAIN_ACCOUNT: &str = "antigravity-unified";
 
 const ANTIGRAVITY_LOGIN_FILES: [&str; 4] = [
     "Cookies",
@@ -43,53 +48,69 @@ impl ProviderAdapter for AntigravityAdapter {
     fn capture_current(
         &self,
         paths: &StorePaths,
-        _keychain: &dyn KeychainStore,
+        keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<CapturedMetadata> {
         let support_dir = antigravity_support_dir(paths);
-        if !support_dir.exists() {
-            return Err(CoreError::NoActiveSession {
-                provider: Provider::Antigravity.display_name().to_owned(),
-                detail: format!("{} does not exist", support_dir.display()),
-            });
-        }
-
         let dst_dir = paths
             .slot_vault_dir(Provider::Antigravity, slot_id)
             .join("desktop");
-        fs::create_dir_all(&dst_dir)?;
 
         let mut captured_any = false;
         let mut meta = CapturedMetadata::default();
 
-        for file in ANTIGRAVITY_LOGIN_FILES {
-            let src = support_dir.join(file);
-            if src.is_file() {
-                copy_file_atomic(&src, &dst_dir.join(file))?;
-                captured_any = true;
-                if file == "credential-user-scope"
-                    && let Ok(scope) = fs::read_to_string(&src)
-                {
-                    let trimmed = scope.trim();
-                    if !trimmed.is_empty() {
-                        meta.external_account_id = Some(trimmed.to_owned());
+        // Capture shared Antigravity unified Keychain credential (used by both agy CLI and Antigravity.app).
+        if let Some(secret) =
+            keychain.get_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?
+        {
+            let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
+            keychain.set_generic(&vault_service, "unified_credentials", &secret)?;
+            captured_any = true;
+        }
+
+        if support_dir.exists() {
+            fs::create_dir_all(&dst_dir)?;
+
+            for file in ANTIGRAVITY_LOGIN_FILES {
+                let src = support_dir.join(file);
+                if src.is_file() {
+                    copy_file_atomic(&src, &dst_dir.join(file))?;
+                    captured_any = true;
+                    if file == "credential-user-scope"
+                        && let Ok(scope) = fs::read_to_string(&src)
+                    {
+                        let trimmed = scope.trim();
+                        if !trimmed.is_empty() {
+                            meta.external_account_id = Some(trimmed.to_owned());
+                        }
+                    } else if file == "app_storage.json"
+                        && let Ok(raw) = fs::read(&src)
+                        && let Ok(val) = serde_json::from_slice::<Value>(&raw)
+                        && let Some(username) = val
+                            .get("agy.onboarding.lastLoginUsername")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    {
+                        meta.email = Some(username.to_owned());
+                        meta.suggested_label = Some(username.to_owned());
                     }
                 }
             }
-        }
 
-        for dir in ANTIGRAVITY_LOGIN_DIRS {
-            let src = support_dir.join(dir);
-            if src.is_dir() {
-                replace_dir_atomic(&src, &dst_dir.join(dir))?;
-                captured_any = true;
+            for dir in ANTIGRAVITY_LOGIN_DIRS {
+                let src = support_dir.join(dir);
+                if src.is_dir() {
+                    replace_dir_atomic(&src, &dst_dir.join(dir))?;
+                    captured_any = true;
+                }
             }
         }
 
         if !captured_any {
             return Err(CoreError::NoActiveSession {
                 provider: Provider::Antigravity.display_name().to_owned(),
-                detail: "no Antigravity session files found".to_owned(),
+                detail: "no Antigravity Keychain credential or desktop session found".to_owned(),
             });
         }
 
@@ -99,16 +120,27 @@ impl ProviderAdapter for AntigravityAdapter {
     fn restore_slot(
         &self,
         paths: &StorePaths,
-        _keychain: &dyn KeychainStore,
+        keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
+        let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
+        if let Some(secret) = keychain.get_generic(&vault_service, "unified_credentials")? {
+            keychain.set_generic(
+                ANTIGRAVITY_KEYCHAIN_SERVICE,
+                ANTIGRAVITY_KEYCHAIN_ACCOUNT,
+                &secret,
+            )?;
+        } else {
+            keychain.delete_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?;
+        }
+
         let src_dir = paths
             .slot_vault_dir(Provider::Antigravity, slot_id)
             .join("desktop");
-        if !src_dir.exists() {
+        let support_dir = antigravity_support_dir(paths);
+        if !src_dir.exists() && !support_dir.exists() {
             return Ok(());
         }
-        let support_dir = antigravity_support_dir(paths);
         fs::create_dir_all(&support_dir)?;
 
         for file in ANTIGRAVITY_LOGIN_FILES {
@@ -137,9 +169,11 @@ impl ProviderAdapter for AntigravityAdapter {
     fn delete_slot(
         &self,
         paths: &StorePaths,
-        _keychain: &dyn KeychainStore,
+        keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
+        let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
+        keychain.delete_generic(&vault_service, "unified_credentials")?;
         remove_path_if_exists(&paths.slot_vault_dir(Provider::Antigravity, slot_id))?;
         Ok(())
     }
