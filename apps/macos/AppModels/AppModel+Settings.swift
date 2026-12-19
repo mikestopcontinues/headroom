@@ -1,0 +1,284 @@
+import AiSwapCore
+import AiSwapKit
+import AppKit
+import Foundation
+
+extension AppModel {
+    public func captureCurrent(provider: Provider, label: String, floorPercent: UInt8) async {
+        guard let core else { return }
+        setError(nil)
+        do {
+            let captured = try await Task.detached(priority: .userInitiated) {
+                try core.captureCurrentAccount(
+                    provider: provider,
+                    label: label,
+                    reserveFloorPercent: floorPercent
+                )
+            }.value
+            setBanner("Saved \(Presentation.providerName(provider)) account '\(captured.label)'")
+            await reloadDashboardAsync()
+            await refreshUsage(provider: provider, force: true)
+        } catch {
+            setError(formatError(error))
+        }
+    }
+
+    public func setReserveFloor(provider: Provider, accountId: String, floorPercent: UInt8) {
+        guard let core else { return }
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try core.setReserveFloor(
+                        provider: provider,
+                        accountId: accountId,
+                        floorPercent: floorPercent
+                    )
+                }.value
+                await reloadDashboardAsync()
+            } catch {
+                setError(formatError(error))
+            }
+        }
+    }
+
+    public func setManualResetDate(provider: Provider, accountId: String, dateIso: String?) {
+        guard let core else { return }
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try core.setManualResetDate(
+                        provider: provider,
+                        accountId: accountId,
+                        resetAtIso: dateIso
+                    )
+                }.value
+                await reloadDashboardAsync()
+            } catch {
+                setError(formatError(error))
+            }
+        }
+    }
+
+    public func renameAccount(provider: Provider, accountId: String, newLabel: String) {
+        guard let core else { return }
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try core.renameAccount(
+                        provider: provider,
+                        accountId: accountId,
+                        newLabel: newLabel
+                    )
+                }.value
+                await reloadDashboardAsync()
+            } catch {
+                setError(formatError(error))
+            }
+        }
+    }
+
+    public func deleteAccount(provider: Provider, accountId: String) {
+        guard let core else { return }
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try core.deleteAccount(provider: provider, accountId: accountId)
+                }.value
+                await reloadDashboardAsync()
+            } catch {
+                setError(formatError(error))
+            }
+        }
+    }
+
+    public func restartRexPane(_ pane: RexPaneInfo) async {
+        guard let core else { return }
+        setError(nil)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try core.restartRexPane(sessionId: pane.sessionId, blockId: pane.blockId)
+            }.value
+            setBanner("Restarted \(pane.cliName) in \(pane.sessionLabel)")
+            await reloadDashboardAsync()
+        } catch {
+            setError(formatError(error))
+        }
+    }
+
+    public func importExisting() async {
+        guard let core else { return }
+        setError(nil)
+        do {
+            let report = try await Task.detached(priority: .userInitiated) {
+                try core.importExistingSwitchers()
+            }.value
+            setImportReport(report)
+            setBanner(
+                "Imported \(report.claudeCliImported) Claude CLI, "
+                    + "\(report.claudeDesktopImported) Claude Desktop, \(report.codexImported) Codex"
+            )
+            await reloadDashboardAsync()
+            await refreshUsage(force: true)
+        } catch {
+            setError(formatError(error))
+        }
+    }
+
+    public func openCliLogin(provider: Provider) {
+        guard let core else { return }
+        let cmd = core.cliLoginCommand(provider: provider)
+        let launcher = terminal
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try launcher.runCommand(cmd)
+                }.value
+                setBanner("Opened Terminal for `\(cmd)`. Capture once sign-in completes.")
+            } catch {
+                setError("Could not launch Terminal: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    public func togglePinnedProvider(_ provider: Provider) {
+        var pinned = snapshot.settings.pinnedProviders
+        if let idx = pinned.firstIndex(of: provider) {
+            pinned.remove(at: idx)
+        } else if pinned.count < 3 {
+            pinned.append(provider)
+        }
+        applySettings(
+            AppSettings(
+                pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
+                pinnedProviders: pinned,
+                launchAtLogin: snapshot.settings.launchAtLogin,
+                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes
+            )
+        )
+    }
+
+    public func setPollInterval(_ minutes: UInt32) {
+        applySettings(
+            AppSettings(
+                pollIntervalMinutes: minutes,
+                pinnedProviders: snapshot.settings.pinnedProviders,
+                launchAtLogin: snapshot.settings.launchAtLogin,
+                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes
+            )
+        )
+        startPollingLoop()
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try loginItem.setEnabled(enabled)
+            applySettings(
+                AppSettings(
+                    pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
+                    pinnedProviders: snapshot.settings.pinnedProviders,
+                    launchAtLogin: enabled,
+                    restartIdleRexPanes: snapshot.settings.restartIdleRexPanes
+                )
+            )
+        } catch {
+            setError("Launch at Login failed: \(error.localizedDescription)")
+        }
+    }
+
+    public func setRestartIdleRexPanes(_ enabled: Bool) {
+        applySettings(
+            AppSettings(
+                pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
+                pinnedProviders: snapshot.settings.pinnedProviders,
+                launchAtLogin: snapshot.settings.launchAtLogin,
+                restartIdleRexPanes: enabled
+            )
+        )
+    }
+
+    func applySettings(_ settings: AppSettings) {
+        guard let core else { return }
+        setSnapshot(
+            DashboardSnapshot(
+                providers: snapshot.providers,
+                worstHealth: snapshot.worstHealth,
+                settings: settings,
+                busyRexPanes: snapshot.busyRexPanes,
+                pendingAlerts: snapshot.pendingAlerts
+            )
+        )
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try core.updateSettings(settings: settings)
+                }.value
+                await reloadDashboardAsync()
+            } catch {
+                setError(formatError(error))
+            }
+        }
+    }
+
+    func installSleepWakeObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        sleepObserver = center.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isSleeping = true
+            }
+        }
+        wakeObserver = center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isSleeping = false
+                await self?.refreshUsage(force: false)
+            }
+        }
+    }
+
+    func startPollingLoop() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let minutes = max(1, Int(self?.snapshot.settings.pollIntervalMinutes ?? 5))
+                try? await Task.sleep(for: .seconds(minutes * 60))
+                guard !Task.isCancelled else { break }
+                if self?.isSleeping == false {
+                    await self?.refreshUsage(force: false)
+                }
+            }
+        }
+    }
+
+    func formatError(_ error: Error) -> String {
+        if let coreErr = error as? CoreError {
+            switch coreErr {
+            case .AppQuitTimedOut(let appName, _):
+                return "\(appName) did not quit cleanly within 5s."
+            case .AccountNotFound(let provider, let query):
+                return "Account '\(query)' not found for \(provider)."
+            case .AccountAlreadyExists(let provider, let label):
+                return "Account '\(label)' already exists for \(provider)."
+            case .NoActiveSession(let provider, let detail):
+                return "No active \(provider) session: \(detail)"
+            case .InvalidReserveFloor(let percent):
+                return "Invalid reserve floor: \(percent)%."
+            case .Keychain(let message),
+                .Io(let message),
+                .Serialization(let message),
+                .Process(let message),
+                .Rex(let message),
+                .Usage(let message),
+                .Import(let message):
+                return message
+            }
+        }
+        return error.localizedDescription
+    }
+}

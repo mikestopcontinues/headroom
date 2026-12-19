@@ -1,0 +1,98 @@
+name: AiSwap
+
+options:
+  bundleIdPrefix: dev.aiswap
+  deploymentTarget:
+    macOS: "15.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "Apple Development"
+    DEVELOPMENT_TEAM: B3ZYRMP783
+
+packages:
+  AiSwapCore:
+    path: ../../core/swift
+  AiSwapKit:
+    path: ../shared
+
+targets:
+  AiSwap:
+    type: application
+    platform: macOS
+    sources: [AiSwap]
+    dependencies:
+      - target: AppModels
+      - package: AiSwapCore
+      - package: AiSwapKit
+    entitlements:
+      path: AiSwap/AiSwap.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: AiSwap
+        AI_SWAP_COMMIT: ""
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: AiSwap/Info.plist
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: >-
+          AI Swap opens Terminal to run official CLI login commands when you add
+          a new subscription slot.
+        INFOPLIST_KEY_LSApplicationCategoryType:
+          public.app-category.developer-tools
+        INFOPLIST_KEY_LSUIElement: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+      configs:
+        Debug:
+          PRODUCT_NAME: AI Swap Dev
+          PRODUCT_BUNDLE_IDENTIFIER: dev.aiswap.AiSwap.Development
+          INFOPLIST_KEY_CFBundleDisplayName: AI Swap Dev
+          AI_SWAP_DATA_FOLDER: AI Swap Dev
+        Release:
+          PRODUCT_NAME: AI Swap
+          PRODUCT_BUNDLE_IDENTIFIER: dev.aiswap.AiSwap
+          INFOPLIST_KEY_CFBundleDisplayName: AI Swap
+          AI_SWAP_DATA_FOLDER: AI Swap
+
+  AppModels:
+    type: library.static
+    platform: macOS
+    sources: [AppModels]
+    dependencies:
+      - package: AiSwapCore
+      - package: AiSwapKit
+    settings:
+      base:
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+
+  AppModelsTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [AppModelsTests]
+    dependencies:
+      - target: AppModels
+      - package: AiSwapCore
+      - package: AiSwapKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+
+schemes:
+  AiSwap:
+    build:
+      targets:
+        AiSwap: all
+    test:
+      targets: [AppModelsTests]
+    profile:
+      config: Debug

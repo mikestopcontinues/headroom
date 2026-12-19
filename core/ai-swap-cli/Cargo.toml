@@ -1,0 +1,20 @@
+[package]
+name = "ai-swap-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ai-swap"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ai-swap-core = { path = "../ai-swap-core" }
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tracing-subscriber.workspace = true

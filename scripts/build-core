@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Builds the Rust core for Apple platforms: a static library packaged as an
+# XCFramework, and the Swift bindings over it, into core/swift/Generated,
+# where the AiSwapCore Swift package picks them up.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+core="$root/core"
+target=aarch64-apple-darwin
+library="$core/target/$target/release/libai_swap_core.a"
+staging="$core/target/swift"
+generated="$core/swift/Generated"
+
+cd "$core"
+MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --package ai-swap-core --release --target "$target"
+
+bindgen() {
+    cargo run --quiet --package uniffi-bindgen-swift -- "$@"
+}
+
+rm -rf "$staging" "$generated"
+mkdir -p "$staging/Headers/AiSwapCoreFFI" "$generated/Sources/AiSwapCore"
+bindgen --swift-sources "$library" "$generated/Sources/AiSwapCore"
+bindgen --headers --modulemap --module-name AiSwapCoreFFI --modulemap-filename module.modulemap \
+    "$library" "$staging/Headers/AiSwapCoreFFI"
+
+xcodebuild -create-xcframework \
+    -library "$library" \
+    -headers "$staging/Headers" \
+    -output "$generated/AiSwapCoreFFI.xcframework" >/dev/null
+echo "Built $generated"

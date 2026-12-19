@@ -1,0 +1,263 @@
+import AiSwapCore
+import AiSwapKit
+import AppKit
+import Foundation
+import Observation
+
+@Observable
+@MainActor
+public final class AppModel {
+    public private(set) var snapshot: DashboardSnapshot
+    public private(set) var isRefreshing = false
+    public private(set) var isSwitching = false
+    public private(set) var lastBannerMessage: String?
+    public private(set) var lastErrorMessage: String?
+    public private(set) var lastImportReport: ImportReport?
+    public private(set) var pendingForceQuit: PendingForceQuit?
+
+    let core: AiSwapCoreProtocol?
+    let notifications: NotificationDispatching
+    let loginItem: LoginItemControlling
+    let terminal: TerminalLaunching
+    var pollTask: Task<Void, Never>?
+    var pendingRefresh: (provider: Provider?, force: Bool)?
+    var isSleeping = false
+    var sleepObserver: NSObjectProtocol?
+    var wakeObserver: NSObjectProtocol?
+
+    public init(
+        core: AiSwapCoreProtocol?,
+        notifications: NotificationDispatching = UserNotificationDispatcher(),
+        loginItem: LoginItemControlling = ServiceManagementLoginItem(),
+        terminal: TerminalLaunching = AppleScriptTerminalLauncher(),
+        startBackgroundTasks: Bool = true
+    ) {
+        self.core = core
+        self.notifications = notifications
+        self.loginItem = loginItem
+        self.terminal = terminal
+        self.snapshot = Self.emptySnapshot()
+
+        if startBackgroundTasks {
+            installSleepWakeObservers()
+            startPollingLoop()
+            Task {
+                await reloadDashboardAsync()
+                await notifications.requestAuthorizationIfNeeded()
+                await refreshUsage(force: false)
+            }
+        } else if let initial = try? core?.dashboard() {
+            self.snapshot = initial
+        }
+    }
+
+    public static func makeLive() -> AppModel {
+        let dataDir = resolveDataDirectory()
+        do {
+            let core = try AiSwapCore.open(dataDir: dataDir)
+            return AppModel(core: core)
+        } catch {
+            let model = AppModel(core: nil, startBackgroundTasks: false)
+            model.lastErrorMessage = "Failed to initialize core: \(error.localizedDescription)"
+            return model
+        }
+    }
+
+    public static func resolveDataDirectory() -> String {
+        if let overrideDir = ProcessInfo.processInfo.environment["AI_SWAP_DATA_DIR"],
+            !overrideDir.isEmpty
+        {
+            return overrideDir
+        }
+        let folder =
+            (Bundle.main.object(forInfoDictionaryKey: "AiSwapDataFolder") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "AI Swap"
+        let appSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+        return appSupport.appendingPathComponent(folder, isDirectory: true).path
+    }
+
+    public static func emptySnapshot() -> DashboardSnapshot {
+        let providers: [Provider] = [.claude, .codex, .antigravity, .grokBuild]
+        return DashboardSnapshot(
+            providers: providers.map {
+                ProviderCard(
+                    provider: $0,
+                    activeAccountId: nil,
+                    accounts: [],
+                    worstHealth: .unknown,
+                    cliAvailable: false,
+                    guiAppRunning: false
+                )
+            },
+            worstHealth: .unknown,
+            settings: AppSettings(
+                pollIntervalMinutes: 5,
+                pinnedProviders: [],
+                launchAtLogin: false,
+                restartIdleRexPanes: true
+            ),
+            busyRexPanes: [],
+            pendingAlerts: []
+        )
+    }
+
+    public var hasAnyEnrolledAccounts: Bool {
+        snapshot.providers.contains { !$0.accounts.isEmpty }
+    }
+
+    public var pinnedMenuBarMeters: [(provider: Provider, text: String, health: ReserveHealth)] {
+        snapshot.settings.pinnedProviders.compactMap { provider in
+            guard let card = snapshot.providers.first(where: { $0.provider == provider }) else {
+                return nil
+            }
+            let active = card.accounts.first(where: \.isActive)
+            let text = Presentation.pinnedMeterText(
+                provider: provider,
+                remainingPercent: active?.tightestRemainingPercent
+            )
+            return (provider: provider, text: text, health: card.worstHealth)
+        }
+    }
+
+    public func reloadDashboard() {
+        Task { await reloadDashboardAsync() }
+    }
+
+    public func reloadDashboardAsync() async {
+        guard let core else { return }
+        do {
+            let loaded = try await Task.detached(priority: .userInitiated) {
+                try core.dashboard()
+            }.value
+            snapshot = loaded
+        } catch {
+            lastErrorMessage = formatError(error)
+        }
+    }
+
+    public func refreshUsage(provider: Provider? = nil, force: Bool = true) async {
+        guard let core else { return }
+        if isRefreshing {
+            let mergedForce = force || (pendingRefresh?.force ?? false)
+            let mergedProvider: Provider? =
+                (provider == pendingRefresh?.provider) ? provider : nil
+            pendingRefresh = (provider: mergedProvider, force: mergedForce)
+            return
+        }
+        isRefreshing = true
+        lastErrorMessage = nil
+
+        do {
+            let updated = try await Task.detached(priority: .utility) {
+                try core.refreshUsage(providerFilter: provider, force: force)
+            }.value
+            snapshot = updated
+            for alert in updated.pendingAlerts {
+                await notifications.dispatchReserveAlert(alert)
+            }
+        } catch {
+            lastErrorMessage = formatError(error)
+        }
+
+        isRefreshing = false
+        if let queued = pendingRefresh {
+            pendingRefresh = nil
+            await refreshUsage(provider: queued.provider, force: queued.force)
+        }
+    }
+
+    public func switchAccount(
+        provider: Provider,
+        accountId: String,
+        accountLabel: String,
+        forceQuit: Bool = false
+    ) async {
+        guard let core, !isSwitching else { return }
+        isSwitching = true
+        lastErrorMessage = nil
+        lastBannerMessage = nil
+        if forceQuit {
+            pendingForceQuit = nil
+        }
+        defer { isSwitching = false }
+
+        do {
+            let outcome = try await Task.detached(priority: .userInitiated) {
+                try core.switchAccount(
+                    provider: provider,
+                    accountQuery: accountId,
+                    forceQuitApps: forceQuit
+                )
+            }.value
+
+            pendingForceQuit = nil
+            var parts = [
+                "Switched \(Presentation.providerName(provider)) to \(outcome.accountLabel)"
+            ]
+            if !outcome.restartedGuiApps.isEmpty {
+                parts.append("restarted \(outcome.restartedGuiApps.joined(separator: ", "))")
+            }
+            if !outcome.restartedRexPanes.isEmpty {
+                parts.append("restarted \(outcome.restartedRexPanes.count) Rex pane(s)")
+            }
+            if !outcome.busyRexPanes.isEmpty {
+                parts.append("\(outcome.busyRexPanes.count) busy Rex pane(s) left running")
+            }
+            lastBannerMessage = parts.joined(separator: " · ")
+            await reloadDashboardAsync()
+            await refreshUsage(provider: provider, force: false)
+        } catch let err as CoreError {
+            if case .AppQuitTimedOut(let appName, let bundleId) = err {
+                pendingForceQuit = PendingForceQuit(
+                    provider: provider,
+                    accountId: accountId,
+                    accountLabel: accountLabel,
+                    appName: appName,
+                    bundleId: bundleId
+                )
+            } else {
+                lastErrorMessage = formatError(err)
+            }
+        } catch {
+            lastErrorMessage = formatError(error)
+        }
+    }
+
+    public func confirmForceQuitSwitch() async {
+        guard let pending = pendingForceQuit else { return }
+        await switchAccount(
+            provider: pending.provider,
+            accountId: pending.accountId,
+            accountLabel: pending.accountLabel,
+            forceQuit: true
+        )
+    }
+
+    public func dismissForceQuit() {
+        pendingForceQuit = nil
+    }
+
+    public func dismissMessages() {
+        lastBannerMessage = nil
+        lastErrorMessage = nil
+    }
+
+    func setBanner(_ message: String) {
+        lastBannerMessage = message
+    }
+
+    func setError(_ message: String?) {
+        lastErrorMessage = message
+    }
+
+    func setImportReport(_ report: ImportReport) {
+        lastImportReport = report
+    }
+
+    func setSnapshot(_ updated: DashboardSnapshot) {
+        snapshot = updated
+    }
+}

@@ -1,0 +1,211 @@
+import AiSwapCore
+import AppModels
+import Foundation
+import Testing
+
+private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
+    var currentSettings = AppSettings(
+        pollIntervalMinutes: 5,
+        pinnedProviders: [],
+        launchAtLogin: false,
+        restartIdleRexPanes: true
+    )
+    var failGracefulQuit = false
+    var lastForceQuitArg: Bool?
+    var pendingAlerts: [ReserveAlert] = []
+
+    func dashboard() throws -> DashboardSnapshot {
+        let acct = AccountView(
+            id: "claude-personal",
+            provider: .claude,
+            label: "Personal",
+            email: "me@example.com",
+            planName: "Max",
+            reserveFloorPercent: 20,
+            manualResetAtIso: nil,
+            isActive: true,
+            capturedAtIso: "2026-12-19T12:00:00Z",
+            lastUsedAtIso: "2026-12-19T12:00:00Z",
+            usage: UsageSnapshot(
+                status: .ok,
+                windows: [],
+                tightestRemainingPercent: 78.0,
+                nextResetAtIso: "2026-12-20T00:00:00Z",
+                fetchedAtIso: "2026-12-19T12:00:00Z",
+                planName: "Max",
+                errorMessage: nil,
+                backoffUntilIso: nil
+            ),
+            reserveHealth: .healthy,
+            tightestRemainingPercent: 78.0,
+            nextResetAtIso: "2026-12-20T00:00:00Z"
+        )
+        let alerts = pendingAlerts
+        pendingAlerts = []
+        return DashboardSnapshot(
+            providers: [
+                ProviderCard(
+                    provider: .claude,
+                    activeAccountId: acct.id,
+                    accounts: [acct],
+                    worstHealth: .healthy,
+                    cliAvailable: true,
+                    guiAppRunning: true
+                )
+            ],
+            worstHealth: .healthy,
+            settings: currentSettings,
+            busyRexPanes: [],
+            pendingAlerts: alerts
+        )
+    }
+
+    func refreshUsage(providerFilter: Provider?, force: Bool) throws -> DashboardSnapshot {
+        try dashboard()
+    }
+
+    func captureCurrentAccount(
+        provider: Provider,
+        label: String,
+        reserveFloorPercent: UInt8
+    ) throws -> AccountView {
+        try dashboard().providers[0].accounts[0]
+    }
+
+    func switchAccount(
+        provider: Provider,
+        accountQuery: String,
+        forceQuitApps: Bool
+    ) throws -> SwitchOutcome {
+        lastForceQuitArg = forceQuitApps
+        if failGracefulQuit && !forceQuitApps {
+            throw CoreError.AppQuitTimedOut(
+                appName: "Claude",
+                bundleId: "com.anthropic.claudefordesktop"
+            )
+        }
+        return SwitchOutcome(
+            provider: provider,
+            accountId: accountQuery,
+            accountLabel: "Work",
+            restartedGuiApps: ["Claude"],
+            restartedRexPanes: [],
+            busyRexPanes: [],
+            warnings: []
+        )
+    }
+
+    func discoverRexPanes(provider: Provider?) throws -> [RexPaneInfo] { [] }
+    func restartRexPane(sessionId: String, blockId: String) throws {}
+    func setReserveFloor(
+        provider: Provider,
+        accountId: String,
+        floorPercent: UInt8
+    ) throws -> AccountView {
+        try dashboard().providers[0].accounts[0]
+    }
+    func setManualResetDate(
+        provider: Provider,
+        accountId: String,
+        resetAtIso: String?
+    ) throws -> AccountView {
+        try dashboard().providers[0].accounts[0]
+    }
+    func renameAccount(
+        provider: Provider,
+        accountId: String,
+        newLabel: String
+    ) throws -> AccountView {
+        try dashboard().providers[0].accounts[0]
+    }
+    func deleteAccount(provider: Provider, accountId: String) throws {}
+    func updateSettings(settings: AppSettings) throws -> AppSettings {
+        currentSettings = settings
+        return settings
+    }
+    func importExistingSwitchers() throws -> ImportReport {
+        ImportReport(
+            claudeCliImported: 2,
+            claudeDesktopImported: 2,
+            codexImported: 1,
+            skippedExisting: 0,
+            warnings: []
+        )
+    }
+    func cliLoginCommand(provider: Provider) -> String { "claude auth login" }
+}
+
+private final class FakeNotifications: NotificationDispatching, @unchecked Sendable {
+    var dispatched: [ReserveAlert] = []
+    func requestAuthorizationIfNeeded() async {}
+    func dispatchReserveAlert(_ alert: ReserveAlert) async {
+        dispatched.append(alert)
+    }
+}
+
+private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
+    var lastValue: Bool?
+    func setEnabled(_ enabled: Bool) throws {
+        lastValue = enabled
+    }
+}
+
+@MainActor
+@Test func quitTimeoutStagesForceQuitAndConfirmRetriesWithForceFlag() async {
+    let core = FakeCore()
+    core.failGracefulQuit = true
+    let model = AppModel(
+        core: core,
+        notifications: FakeNotifications(),
+        loginItem: FakeLoginItem(),
+        startBackgroundTasks: false
+    )
+
+    await model.switchAccount(provider: .claude, accountId: "claude-work", accountLabel: "Work")
+    #expect(model.pendingForceQuit?.appName == "Claude")
+    #expect(core.lastForceQuitArg == false)
+
+    await model.confirmForceQuitSwitch()
+    #expect(model.pendingForceQuit == nil)
+    #expect(core.lastForceQuitArg == true)
+    #expect(model.lastBannerMessage?.contains("Switched Claude to Work") == true)
+}
+
+@MainActor
+@Test func refreshDispatchesReserveAlertsAndPinningCapsAtThree() async {
+    let core = FakeCore()
+    let notifications = FakeNotifications()
+    let login = FakeLoginItem()
+    let model = AppModel(
+        core: core,
+        notifications: notifications,
+        loginItem: login,
+        startBackgroundTasks: false
+    )
+    core.pendingAlerts = [
+        ReserveAlert(
+            provider: .claude,
+            accountId: "claude-personal",
+            accountLabel: "Personal",
+            remainingPercent: 18.0,
+            reserveFloorPercent: 20,
+            resetAtIso: "2026-12-20T00:00:00Z",
+            fallbackAccountId: "claude-work",
+            fallbackAccountLabel: "Work"
+        )
+    ]
+
+    await model.refreshUsage(force: true)
+    #expect(notifications.dispatched.count == 1)
+
+    model.togglePinnedProvider(.claude)
+    model.togglePinnedProvider(.codex)
+    model.togglePinnedProvider(.antigravity)
+    model.togglePinnedProvider(.grokBuild)
+    #expect(model.snapshot.settings.pinnedProviders.count == 3)
+    #expect(model.pinnedMenuBarMeters.first?.text == "C 78%")
+
+    model.setLaunchAtLogin(true)
+    #expect(login.lastValue == true)
+    #expect(model.snapshot.settings.launchAtLogin == true)
+}

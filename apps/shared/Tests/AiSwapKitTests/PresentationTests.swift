@@ -1,0 +1,48 @@
+import AiSwapCore
+import AiSwapKit
+import Foundation
+import Testing
+
+@Test func pinnedMeterFormatsGlyphAndClampedPercent() {
+    #expect(Presentation.pinnedMeterText(provider: .claude, remainingPercent: 78.4) == "C 78%")
+    #expect(Presentation.pinnedMeterText(provider: .codex, remainingPercent: 100.0) == "O 100%")
+    #expect(Presentation.pinnedMeterText(provider: .antigravity, remainingPercent: nil) == "A --")
+    #expect(Presentation.pinnedMeterText(provider: .grokBuild, remainingPercent: -5.0) == "G 0%")
+}
+
+@Test func resetSummaryFormatsRelativeAndCalendarWindows() {
+    let now = Presentation.parseIsoDate("2026-12-19T12:00:00Z")!
+    let utc = TimeZone(secondsFromGMT: 0)!
+
+    #expect(
+        Presentation.formatResetSummary(iso: "2026-12-19T12:35:00Z", now: now, timeZone: utc)
+            == "Resets in 35m"
+    )
+    #expect(
+        Presentation.formatResetSummary(iso: "2026-12-19T14:15:00Z", now: now, timeZone: utc)
+            == "Resets in 2h 15m"
+    )
+    #expect(
+        Presentation.formatResetSummary(iso: "2026-12-22T15:00:00Z", now: now, timeZone: utc)
+            == "Resets Tue 3:00 PM"
+    )
+    #expect(
+        Presentation.formatResetSummary(iso: "2026-12-30T15:00:00Z", now: now, timeZone: utc)
+            == "Resets Dec 30"
+    )
+}
+
+@Test func reserveAlertCopyIncludesFallbackSuggestionWhenAvailable() {
+    let alert = ReserveAlert(
+        provider: .claude,
+        accountId: "claude-personal",
+        accountLabel: "Personal",
+        remainingPercent: 19.6,
+        reserveFloorPercent: 20,
+        resetAtIso: "2026-12-20T00:00:00Z",
+        fallbackAccountId: "claude-work",
+        fallbackAccountLabel: "Work"
+    )
+    #expect(Presentation.reserveAlertTitle(alert) == "Claude (Personal) at 20% left")
+    #expect(Presentation.reserveAlertBody(alert).contains("Switch to Work"))
+}

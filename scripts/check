@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Runs every check: Rust format/clippy/test, XCFramework & Swift bindings,
+# shared Swift logic tests, Swift format lint, XcodeGen, and macOS app build + tests.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+step() {
+    printf '\n==> %s\n' "$*"
+}
+
+step "Rust: format"
+cargo fmt --manifest-path core/Cargo.toml --all --check
+
+step "Rust: lint"
+cargo clippy --manifest-path core/Cargo.toml --workspace --all-targets -- -D warnings
+
+step "Rust: test"
+cargo test --manifest-path core/Cargo.toml --workspace --quiet
+
+step "Core: XCFramework and Swift bindings"
+scripts/build-core
+
+step "Shared logic: tests"
+swift test --package-path apps/shared --scratch-path build/shared --quiet \
+    -Xswiftc -warnings-as-errors
+
+step "Swift: format"
+xcrun swift-format lint --strict --recursive apps/macos apps/shared core/swift/Package.swift
+
+step "macOS app: generate project"
+xcodegen generate --spec apps/macos/project.yml --quiet
+
+step "macOS app: build and test"
+xcodebuild -project apps/macos/AiSwap.xcodeproj -scheme AiSwap \
+    -destination platform=macOS -derivedDataPath build -quiet \
+    SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+    build test
+
+step "All checks passed"

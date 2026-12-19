@@ -1,0 +1,908 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use jiff::Timestamp;
+
+use crate::error::{CoreError, CoreResult};
+use crate::importers::run_all_importers;
+use crate::model::{
+    AccountRecord, AccountView, AppSettings, DashboardSnapshot, ImportReport, PersistedState,
+    Provider, ProviderCard, ReserveAlert, ReserveHealth, RexPaneInfo, SwitchOutcome, UsageSnapshot,
+};
+use crate::process::{DEFAULT_QUIT_TIMEOUT, MacOsProcessController, ProcessController};
+use crate::providers::adapter_for;
+use crate::providers::codex::CODEX_DAEMON_PATTERN;
+use crate::reserve::{
+    best_fallback_account, evaluate_alert_transition, evaluate_health, next_reset_iso,
+    tightest_remaining,
+};
+use crate::rex::{CliRexController, RexController};
+use crate::store::{KeychainStore, MacOsKeychain, StorePaths};
+use crate::usage::{LiveUsageFetcher, UsageFetcher};
+
+#[derive(uniffi::Object)]
+pub struct AiSwapCore {
+    paths: StorePaths,
+    /// In-process serialization lock paired with cross-process `DataDirLock` on disk.
+    tx_lock: Mutex<()>,
+    pending_alerts: Mutex<Vec<ReserveAlert>>,
+    keychain: Arc<dyn KeychainStore>,
+    process: Arc<dyn ProcessController>,
+    rex: Arc<dyn RexController>,
+    usage: Arc<dyn UsageFetcher>,
+}
+
+impl AiSwapCore {
+    pub fn with_deps(
+        paths: StorePaths,
+        keychain: Arc<dyn KeychainStore>,
+        process: Arc<dyn ProcessController>,
+        rex: Arc<dyn RexController>,
+        usage: Arc<dyn UsageFetcher>,
+    ) -> CoreResult<Self> {
+        paths.ensure_layout()?;
+        Ok(Self {
+            paths,
+            tx_lock: Mutex::new(()),
+            pending_alerts: Mutex::new(Vec::new()),
+            keychain,
+            process,
+            rex,
+            usage,
+        })
+    }
+
+    pub fn open_default() -> CoreResult<Self> {
+        let paths = StorePaths::default_for_current_user()?;
+        Self::with_deps(
+            paths,
+            Arc::new(MacOsKeychain),
+            Arc::new(MacOsProcessController),
+            Arc::new(CliRexController),
+            Arc::new(LiveUsageFetcher::default()),
+        )
+    }
+
+    /// Runs a locked, cross-process-safe state+settings read or mutation, reloading fresh from disk
+    /// every time so `AI Swap.app` and `ai-swap` CLI never overwrite each other's changes.
+    fn with_locked_store<T>(
+        &self,
+        f: impl FnOnce(&mut PersistedState, &mut AppSettings) -> CoreResult<(T, bool, bool)>,
+    ) -> CoreResult<T> {
+        let _in_proc = self.tx_lock.lock().map_err(|_| CoreError::Io {
+            message: "core transaction lock poisoned".to_owned(),
+        })?;
+        let _file_lock = self.paths.acquire_lock()?;
+        let mut state = self.paths.load_state()?;
+        let mut settings = self.paths.load_settings()?;
+        let (value, save_state, save_settings) = f(&mut state, &mut settings)?;
+        if save_state {
+            self.paths.save_state(&state)?;
+        }
+        if save_settings {
+            self.paths.save_settings(&settings)?;
+        }
+        Ok(value)
+    }
+
+    fn read_snapshot_inputs(&self) -> CoreResult<(PersistedState, AppSettings)> {
+        self.with_locked_store(|state, settings| {
+            Ok(((state.clone(), settings.clone()), false, false))
+        })
+    }
+
+    fn drain_pending_alerts(&self) -> Vec<ReserveAlert> {
+        self.pending_alerts
+            .lock()
+            .map_or_default(|mut guard| std::mem::take(&mut *guard))
+    }
+
+    fn push_pending_alerts(&self, alerts: Vec<ReserveAlert>) {
+        if alerts.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.pending_alerts.lock() {
+            guard.extend(alerts);
+        }
+    }
+
+    fn to_account_view(record: &AccountRecord) -> AccountView {
+        let tightest =
+            tightest_remaining(&record.usage.windows).or(record.usage.tightest_remaining_percent);
+        let next_reset =
+            next_reset_iso(&record.usage.windows, record.manual_reset_at_iso.as_deref());
+        let health = evaluate_health(tightest, record.reserve_floor_percent);
+        AccountView {
+            id: record.id.clone(),
+            provider: record.provider,
+            label: record.label.clone(),
+            email: record.email.clone(),
+            plan_name: record
+                .plan_name
+                .clone()
+                .or_else(|| record.usage.plan_name.clone()),
+            reserve_floor_percent: record.reserve_floor_percent,
+            manual_reset_at_iso: record.manual_reset_at_iso.clone(),
+            is_active: record.is_active,
+            captured_at_iso: record.captured_at_iso.clone(),
+            last_used_at_iso: record.last_used_at_iso.clone(),
+            usage: record.usage.clone(),
+            reserve_health: health,
+            tightest_remaining_percent: tightest,
+            next_reset_at_iso: next_reset,
+        }
+    }
+
+    fn build_dashboard_unlocked(
+        &self,
+        state: &PersistedState,
+        settings: AppSettings,
+    ) -> DashboardSnapshot {
+        // Run external OS & Rex probes outside any file/state lock.
+        let busy_rex_panes = self
+            .rex
+            .discover_panes(None)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|pane| !pane.state.is_safe_to_auto_restart())
+            .collect();
+
+        let mut cards = Vec::with_capacity(Provider::ALL.len());
+        let mut overall_worst = ReserveHealth::Unknown;
+
+        for provider in Provider::ALL {
+            let mut accounts: Vec<AccountView> = state
+                .accounts
+                .iter()
+                .filter(|a| a.provider == provider)
+                .map(Self::to_account_view)
+                .collect();
+
+            accounts.sort_by(|a, b| {
+                b.is_active.cmp(&a.is_active).then_with(|| {
+                    b.tightest_remaining_percent
+                        .unwrap_or(-1.0)
+                        .total_cmp(&a.tightest_remaining_percent.unwrap_or(-1.0))
+                })
+            });
+
+            let active_account_id = accounts.iter().find(|a| a.is_active).map(|a| a.id.clone());
+            let card_health = accounts
+                .iter()
+                .find(|a| a.is_active)
+                .map_or(ReserveHealth::Unknown, |a| a.reserve_health);
+
+            overall_worst = ReserveHealth::worst(overall_worst, card_health);
+
+            let cli_available = self.process.cli_available(provider.cli_binary());
+            let gui_app_running = self
+                .process
+                .is_bundle_running(provider.gui_bundle_id())
+                .unwrap_or(false);
+
+            cards.push(ProviderCard {
+                provider,
+                active_account_id,
+                accounts,
+                worst_health: card_health,
+                cli_available,
+                gui_app_running,
+            });
+        }
+
+        let alerts = self.drain_pending_alerts();
+        DashboardSnapshot {
+            providers: cards,
+            worst_health: overall_worst,
+            settings,
+            busy_rex_panes,
+            pending_alerts: alerts,
+        }
+    }
+
+    fn find_account_index(
+        accounts: &[AccountRecord],
+        provider: Provider,
+        query: &str,
+    ) -> CoreResult<usize> {
+        let q = query.trim().to_ascii_lowercase();
+        accounts
+            .iter()
+            .position(|a| {
+                a.provider == provider
+                    && (a.id.to_ascii_lowercase() == q
+                        || a.label.to_ascii_lowercase() == q
+                        || a.email
+                            .as_deref()
+                            .is_some_and(|e| e.to_ascii_lowercase() == q))
+            })
+            .ok_or_else(|| CoreError::AccountNotFound {
+                provider: provider.display_name().to_owned(),
+                query: query.to_owned(),
+            })
+    }
+
+    fn make_unique_slot_id(accounts: &[AccountRecord], provider: Provider, label: &str) -> String {
+        let clean: String = label
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let trimmed = clean.trim_matches('-');
+        let base_part = if trimmed.is_empty() {
+            "account"
+        } else {
+            trimmed
+        };
+        let short: String = base_part.chars().take(32).collect();
+        let base = format!("{}-{short}", provider.slug());
+
+        if !accounts.iter().any(|a| a.id == base) {
+            return base;
+        }
+        for idx in 2..10_000 {
+            let candidate = format!("{base}-{idx}");
+            if !accounts.iter().any(|a| a.id == candidate) {
+                return candidate;
+            }
+        }
+        format!("{base}-{}", Timestamp::now().as_second())
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[uniffi::export]
+impl AiSwapCore {
+    #[uniffi::constructor]
+    pub fn open(data_dir: String) -> CoreResult<Self> {
+        let home_dir =
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or_else(|| CoreError::Io {
+                    message: "HOME environment variable is not set".to_owned(),
+                })?;
+        let paths = StorePaths::new(PathBuf::from(data_dir), home_dir);
+        Self::with_deps(
+            paths,
+            Arc::new(MacOsKeychain),
+            Arc::new(MacOsProcessController),
+            Arc::new(CliRexController),
+            Arc::new(LiveUsageFetcher::default()),
+        )
+    }
+
+    pub fn dashboard(&self) -> CoreResult<DashboardSnapshot> {
+        let (state, settings) = self.read_snapshot_inputs()?;
+        Ok(self.build_dashboard_unlocked(&state, settings))
+    }
+
+    pub fn refresh_usage(
+        &self,
+        provider_filter: Option<Provider>,
+        force: bool,
+    ) -> CoreResult<DashboardSnapshot> {
+        let (state, settings) = self.read_snapshot_inputs()?;
+        let min_ttl = settings.poll_interval_minutes.max(1);
+        let targets: Vec<AccountRecord> = state
+            .accounts
+            .into_iter()
+            .filter(|a| provider_filter.is_none_or(|p| a.provider == p))
+            .collect();
+
+        // Perform network / CLI fetches outside the file and state locks.
+        let mut fetched: Vec<(String, UsageSnapshot)> = Vec::with_capacity(targets.len());
+        for acct in &targets {
+            let snap = self.usage.fetch_account_usage(
+                &self.paths,
+                self.keychain.as_ref(),
+                acct,
+                force,
+                min_ttl,
+            );
+            fetched.push((acct.id.clone(), snap));
+        }
+
+        let (updated_state, updated_settings, new_alerts) =
+            self.with_locked_store(|fresh_state, fresh_settings| {
+                for (id, snap) in fetched {
+                    if let Some(acct) = fresh_state.accounts.iter_mut().find(|a| a.id == id) {
+                        if acct.plan_name.is_none() && snap.plan_name.is_some() {
+                            acct.plan_name.clone_from(&snap.plan_name);
+                        }
+                        acct.usage = snap;
+                    }
+                }
+
+                let mut alerts = Vec::new();
+                for provider in Provider::ALL {
+                    let provider_accounts: Vec<AccountRecord> = fresh_state
+                        .accounts
+                        .iter()
+                        .filter(|a| a.provider == provider)
+                        .cloned()
+                        .collect();
+
+                    if let Some(active_idx) = fresh_state
+                        .accounts
+                        .iter()
+                        .position(|a| a.provider == provider && a.is_active)
+                    {
+                        let active_id = fresh_state.accounts[active_idx].id.clone();
+                        let fallback = best_fallback_account(&provider_accounts, &active_id)
+                            .map(|f| (f.id.clone(), f.label.clone()));
+                        let fallback_ref = fallback
+                            .as_ref()
+                            .map(|(id, label)| (id.as_str(), label.as_str()));
+
+                        if let Some(alert) = evaluate_alert_transition(
+                            &mut fresh_state.accounts[active_idx],
+                            fallback_ref,
+                        ) {
+                            alerts.push(alert);
+                        }
+                    }
+                }
+
+                Ok((
+                    (fresh_state.clone(), fresh_settings.clone(), alerts),
+                    true,
+                    false,
+                ))
+            })?;
+
+        self.push_pending_alerts(new_alerts);
+        Ok(self.build_dashboard_unlocked(&updated_state, updated_settings))
+    }
+
+    pub fn capture_current_account(
+        &self,
+        provider: Provider,
+        label: String,
+        reserve_floor_percent: u8,
+    ) -> CoreResult<AccountView> {
+        if reserve_floor_percent > 95 {
+            return Err(CoreError::InvalidReserveFloor {
+                percent: reserve_floor_percent,
+            });
+        }
+        self.with_locked_store(|state, _settings| {
+            let trimmed_label = label.trim().to_owned();
+            let existing_idx = if trimmed_label.is_empty() {
+                None
+            } else {
+                state.accounts.iter().position(|a| {
+                    a.provider == provider && a.label.eq_ignore_ascii_case(trimmed_label.as_str())
+                })
+            };
+
+            let slot_id = if let Some(idx) = existing_idx {
+                state.accounts[idx].id.clone()
+            } else {
+                let seed = if trimmed_label.is_empty() {
+                    format!("{}-account", provider.slug())
+                } else {
+                    trimmed_label.clone()
+                };
+                Self::make_unique_slot_id(&state.accounts, provider, &seed)
+            };
+
+            let adapter = adapter_for(provider);
+            let meta = adapter.capture_current(&self.paths, self.keychain.as_ref(), &slot_id)?;
+
+            let final_label = if trimmed_label.is_empty() {
+                meta.suggested_label
+                    .clone()
+                    .unwrap_or_else(|| format!("{} Account", provider.display_name()))
+            } else {
+                trimmed_label
+            };
+
+            for existing in state.accounts.iter_mut().filter(|a| a.provider == provider) {
+                existing.is_active = false;
+            }
+
+            let now = Timestamp::now().to_string();
+            let view = if let Some(idx) = existing_idx {
+                let rec = &mut state.accounts[idx];
+                rec.label = final_label;
+                if meta.email.is_some() {
+                    rec.email = meta.email;
+                }
+                if meta.external_account_id.is_some() {
+                    rec.external_account_id = meta.external_account_id;
+                }
+                if meta.plan_name.is_some() {
+                    rec.plan_name = meta.plan_name;
+                }
+                rec.reserve_floor_percent = reserve_floor_percent;
+                rec.is_active = true;
+                rec.captured_at_iso.clone_from(&now);
+                rec.last_used_at_iso = Some(now);
+                Self::to_account_view(rec)
+            } else {
+                let rec = AccountRecord {
+                    id: slot_id,
+                    provider,
+                    label: final_label,
+                    email: meta.email,
+                    external_account_id: meta.external_account_id,
+                    plan_name: meta.plan_name,
+                    reserve_floor_percent,
+                    manual_reset_at_iso: None,
+                    is_active: true,
+                    captured_at_iso: now.clone(),
+                    last_used_at_iso: Some(now),
+                    usage: UsageSnapshot::default(),
+                    last_notified_reset_key: None,
+                    alert_armed: true,
+                };
+                let view = Self::to_account_view(&rec);
+                state.accounts.push(rec);
+                view
+            };
+
+            Ok((view, true, false))
+        })
+    }
+
+    pub fn switch_account(
+        &self,
+        provider: Provider,
+        account_query: String,
+        force_quit_apps: bool,
+    ) -> CoreResult<SwitchOutcome> {
+        // Resolve target & settings first under lock, then release lock before slow GUI quit.
+        let (target_id, target_label, outgoing_active_id, restart_idle_rex) = self
+            .with_locked_store(|state, settings| {
+                let target_idx =
+                    Self::find_account_index(&state.accounts, provider, &account_query)?;
+                let target_id = state.accounts[target_idx].id.clone();
+                let target_label = state.accounts[target_idx].label.clone();
+                let outgoing_active_id = state
+                    .accounts
+                    .iter()
+                    .find(|a| a.provider == provider && a.is_active && a.id != target_id)
+                    .map(|a| a.id.clone());
+                Ok((
+                    (
+                        target_id,
+                        target_label,
+                        outgoing_active_id,
+                        settings.restart_idle_rex_panes,
+                    ),
+                    false,
+                    false,
+                ))
+            })?;
+
+        let mut warnings = Vec::new();
+        let mut restarted_gui_apps = Vec::new();
+
+        // 1. Gracefully quit running GUI app OUTSIDE state/file locks (5s timeout, aborts safely).
+        let bundle_id = provider.gui_bundle_id();
+        let app_name = provider.gui_app_name();
+        let was_running =
+            self.process
+                .quit_bundle(bundle_id, app_name, DEFAULT_QUIT_TIMEOUT, force_quit_apps)?;
+
+        if provider == Provider::Codex {
+            let _ = self.process.terminate_matching_daemon(CODEX_DAEMON_PATTERN);
+        }
+
+        // 2. Under exclusive lock: save back outgoing credentials, restore target with rollback, persist state.
+        let swap_warnings = self.with_locked_store(|state, _settings| {
+            let mut local_warnings = Vec::new();
+            let adapter = adapter_for(provider);
+
+            if let Some(prev_id) = outgoing_active_id.as_deref()
+                && let Err(err) =
+                    adapter.capture_current(&self.paths, self.keychain.as_ref(), prev_id)
+            {
+                local_warnings.push(format!(
+                    "Could not refresh backup for outgoing slot '{prev_id}': {err}"
+                ));
+            }
+
+            if let Err(err) = adapter.restore_slot(&self.paths, self.keychain.as_ref(), &target_id)
+            {
+                if let Some(prev_id) = outgoing_active_id.as_deref() {
+                    let _ = adapter.restore_slot(&self.paths, self.keychain.as_ref(), prev_id);
+                }
+                return Err(err);
+            }
+
+            let now = Timestamp::now().to_string();
+            for acct in state.accounts.iter_mut().filter(|a| a.provider == provider) {
+                acct.is_active = acct.id == target_id;
+                if acct.is_active {
+                    acct.last_used_at_iso = Some(now.clone());
+                }
+            }
+            Ok((local_warnings, true, false))
+        })?;
+        warnings.extend(swap_warnings);
+
+        // 3. Relaunch GUI app if it was running before the switch (outside locks).
+        if was_running {
+            if let Err(err) = self.process.relaunch_bundle(bundle_id) {
+                warnings.push(format!(
+                    "Switched account, but could not relaunch {app_name}: {err}"
+                ));
+            } else {
+                restarted_gui_apps.push(app_name.to_owned());
+            }
+        }
+
+        // 4. Inspect Rex panes outside locks: auto-restart idle/done panes, flag working/unknown panes.
+        let mut restarted_rex_panes = Vec::new();
+        let mut busy_rex_panes = Vec::new();
+        if restart_idle_rex {
+            match self.rex.discover_panes(Some(provider)) {
+                Ok(panes) => {
+                    for pane in panes {
+                        if pane.state.is_safe_to_auto_restart() {
+                            match self.rex.restart_pane(&pane) {
+                                Ok(()) => restarted_rex_panes.push(pane),
+                                Err(err) => {
+                                    warnings.push(err.to_string());
+                                    busy_rex_panes.push(pane);
+                                }
+                            }
+                        } else {
+                            busy_rex_panes.push(pane);
+                        }
+                    }
+                }
+                Err(err) => warnings.push(format!("Rex pane check skipped: {err}")),
+            }
+        }
+
+        Ok(SwitchOutcome {
+            provider,
+            account_id: target_id,
+            account_label: target_label,
+            restarted_gui_apps,
+            restarted_rex_panes,
+            busy_rex_panes,
+            warnings,
+        })
+    }
+
+    pub fn discover_rex_panes(&self, provider: Option<Provider>) -> CoreResult<Vec<RexPaneInfo>> {
+        self.rex.discover_panes(provider)
+    }
+
+    pub fn restart_rex_pane(&self, session_id: String, block_id: String) -> CoreResult<()> {
+        let panes = self.rex.discover_panes(None)?;
+        let Some(pane) = panes
+            .into_iter()
+            .find(|p| p.session_id == session_id && p.block_id == block_id)
+        else {
+            return Err(CoreError::Rex {
+                message: format!("Rex pane {block_id} in session {session_id} is no longer active"),
+            });
+        };
+        self.rex.restart_pane(&pane)
+    }
+
+    pub fn set_reserve_floor(
+        &self,
+        provider: Provider,
+        account_id: String,
+        floor_percent: u8,
+    ) -> CoreResult<AccountView> {
+        if floor_percent > 95 {
+            return Err(CoreError::InvalidReserveFloor {
+                percent: floor_percent,
+            });
+        }
+        self.with_locked_store(|state, _settings| {
+            let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
+            state.accounts[idx].reserve_floor_percent = floor_percent;
+            state.accounts[idx].alert_armed = true;
+            let view = Self::to_account_view(&state.accounts[idx]);
+            Ok((view, true, false))
+        })
+    }
+
+    pub fn set_manual_reset_date(
+        &self,
+        provider: Provider,
+        account_id: String,
+        reset_at_iso: Option<String>,
+    ) -> CoreResult<AccountView> {
+        self.with_locked_store(|state, _settings| {
+            let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
+            let normalized = reset_at_iso
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            state.accounts[idx].manual_reset_at_iso = normalized;
+            let view = Self::to_account_view(&state.accounts[idx]);
+            Ok((view, true, false))
+        })
+    }
+
+    pub fn rename_account(
+        &self,
+        provider: Provider,
+        account_id: String,
+        new_label: String,
+    ) -> CoreResult<AccountView> {
+        let trimmed = new_label.trim().to_owned();
+        if trimmed.is_empty() {
+            return Err(CoreError::Serialization {
+                message: "Account label cannot be empty".to_owned(),
+            });
+        }
+        self.with_locked_store(|state, _settings| {
+            let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
+            state.accounts[idx].label = trimmed;
+            let view = Self::to_account_view(&state.accounts[idx]);
+            Ok((view, true, false))
+        })
+    }
+
+    pub fn delete_account(&self, provider: Provider, account_id: String) -> CoreResult<()> {
+        self.with_locked_store(|state, _settings| {
+            let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
+            let removed = state.accounts.remove(idx);
+            let adapter = adapter_for(provider);
+            adapter.delete_slot(&self.paths, self.keychain.as_ref(), &removed.id)?;
+            Ok(((), true, false))
+        })
+    }
+
+    pub fn update_settings(&self, mut settings: AppSettings) -> CoreResult<AppSettings> {
+        settings.poll_interval_minutes = settings.poll_interval_minutes.clamp(1, 60);
+        settings.pinned_providers.truncate(3);
+        self.with_locked_store(|_state, current| {
+            *current = settings.clone();
+            Ok((settings, false, true))
+        })
+    }
+
+    pub fn import_existing_switchers(&self) -> CoreResult<ImportReport> {
+        self.with_locked_store(|state, _settings| {
+            let report = run_all_importers(&self.paths, self.keychain.as_ref(), state)?;
+            Ok((report, true, false))
+        })
+    }
+
+    pub fn cli_login_command(&self, provider: Provider) -> String {
+        adapter_for(provider).cli_login_command().join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{QuotaWindow, QuotaWindowKind, RexPaneState, UsageStatus};
+    use crate::store::{MemoryKeychain, atomic_write_bytes};
+
+    struct FakeProcess {
+        running: Mutex<bool>,
+        refuse_graceful_quit: Mutex<bool>,
+        relaunch_count: Mutex<u32>,
+    }
+
+    impl FakeProcess {
+        fn new(running: bool, refuse_graceful_quit: bool) -> Self {
+            Self {
+                running: Mutex::new(running),
+                refuse_graceful_quit: Mutex::new(refuse_graceful_quit),
+                relaunch_count: Mutex::new(0),
+            }
+        }
+    }
+
+    impl ProcessController for FakeProcess {
+        fn is_bundle_running(&self, _bundle_id: &str) -> CoreResult<bool> {
+            Ok(*self
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner))
+        }
+
+        fn quit_bundle(
+            &self,
+            bundle_id: &str,
+            app_name: &str,
+            _timeout: std::time::Duration,
+            force_quit: bool,
+        ) -> CoreResult<bool> {
+            let mut running = self
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !*running {
+                return Ok(false);
+            }
+            let refuse = *self
+                .refuse_graceful_quit
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if refuse && !force_quit {
+                return Err(CoreError::AppQuitTimedOut {
+                    app_name: app_name.to_owned(),
+                    bundle_id: bundle_id.to_owned(),
+                });
+            }
+            *running = false;
+            Ok(true)
+        }
+
+        fn relaunch_bundle(&self, _bundle_id: &str) -> CoreResult<()> {
+            *self
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            *self
+                .relaunch_count
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+            Ok(())
+        }
+
+        fn terminate_matching_daemon(&self, _pattern: &str) -> CoreResult<bool> {
+            Ok(false)
+        }
+
+        fn cli_available(&self, _binary: &str) -> bool {
+            true
+        }
+    }
+
+    struct FakeRex {
+        panes: Vec<RexPaneInfo>,
+        restarted: Mutex<Vec<String>>,
+    }
+
+    impl RexController for FakeRex {
+        fn discover_panes(
+            &self,
+            filter_provider: Option<Provider>,
+        ) -> CoreResult<Vec<RexPaneInfo>> {
+            Ok(self
+                .panes
+                .iter()
+                .filter(|p| filter_provider.is_none_or(|f| f == p.provider))
+                .cloned()
+                .collect())
+        }
+
+        fn restart_pane(&self, pane: &RexPaneInfo) -> CoreResult<()> {
+            self.restarted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(pane.block_id.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeUsage {
+        remaining: f64,
+    }
+
+    impl UsageFetcher for FakeUsage {
+        fn fetch_account_usage(
+            &self,
+            _paths: &StorePaths,
+            _keychain: &dyn KeychainStore,
+            account: &AccountRecord,
+            _force: bool,
+            _min_ttl_minutes: u32,
+        ) -> UsageSnapshot {
+            UsageSnapshot {
+                status: UsageStatus::Ok,
+                windows: vec![QuotaWindow {
+                    id: format!("{}-5h", account.id),
+                    label: "5-hour".to_owned(),
+                    kind: QuotaWindowKind::FiveHour,
+                    remaining_percent: self.remaining,
+                    resets_at_iso: Some("2026-12-20T00:00:00Z".to_owned()),
+                }],
+                tightest_remaining_percent: Some(self.remaining),
+                next_reset_at_iso: Some("2026-12-20T00:00:00Z".to_owned()),
+                fetched_at_iso: Some("2026-12-19T18:00:00Z".to_owned()),
+                plan_name: Some("Pro".to_owned()),
+                error_message: None,
+                backoff_until_iso: None,
+            }
+        }
+    }
+
+    #[test]
+    fn switch_aborts_safely_on_quit_timeout_and_succeeds_with_force_quit_and_rex_split()
+    -> CoreResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = StorePaths::new(tmp.path().join("data"), tmp.path().join("home"));
+        let kc = Arc::new(MemoryKeychain::default());
+        let proc_ctrl = Arc::new(FakeProcess::new(true, true));
+        let rex_ctrl = Arc::new(FakeRex {
+            panes: vec![
+                RexPaneInfo {
+                    session_id: "s1".to_owned(),
+                    session_label: "Work".to_owned(),
+                    block_id: "b-idle".to_owned(),
+                    block_label: "grok".to_owned(),
+                    provider: Provider::GrokBuild,
+                    cli_name: "grok".to_owned(),
+                    pid: 101,
+                    cwd: Some("/tmp".to_owned()),
+                    state: RexPaneState::Idle,
+                    resume_command: vec!["grok".to_owned(), "--continue".to_owned()],
+                },
+                RexPaneInfo {
+                    session_id: "s1".to_owned(),
+                    session_label: "Work".to_owned(),
+                    block_id: "b-busy".to_owned(),
+                    block_label: "grok-busy".to_owned(),
+                    provider: Provider::GrokBuild,
+                    cli_name: "grok".to_owned(),
+                    pid: 102,
+                    cwd: Some("/tmp".to_owned()),
+                    state: RexPaneState::Working,
+                    resume_command: vec!["grok".to_owned(), "--continue".to_owned()],
+                },
+            ],
+            restarted: Mutex::new(Vec::new()),
+        });
+        let usage = Arc::new(FakeUsage { remaining: 18.0 });
+
+        let core = AiSwapCore::with_deps(
+            paths.clone(),
+            kc.clone(),
+            proc_ctrl.clone(),
+            rex_ctrl.clone(),
+            usage.clone(),
+        )?;
+
+        let grok_auth = paths.home_dir.join(".grok/auth.json");
+        atomic_write_bytes(&grok_auth, br#"{"xai::1":{"access_token":"tok-a"}}"#, 0o600)?;
+        let acct_a =
+            core.capture_current_account(Provider::GrokBuild, "Personal".to_owned(), 20)?;
+
+        atomic_write_bytes(&grok_auth, br#"{"xai::2":{"access_token":"tok-b"}}"#, 0o600)?;
+        let _acct_b = core.capture_current_account(Provider::GrokBuild, "Project".to_owned(), 0)?;
+
+        // Cross-process visibility test: a second AiSwapCore instance over the same data dir
+        // immediately sees accounts created by the first instance without clobbering.
+        let cli_core = AiSwapCore::with_deps(paths.clone(), kc, proc_ctrl, rex_ctrl, usage)?;
+        let cli_dash = cli_core.dashboard()?;
+        let grok_card = cli_dash
+            .providers
+            .iter()
+            .find(|c| c.provider == Provider::GrokBuild);
+        assert_eq!(grok_card.map(|c| c.accounts.len()), Some(2));
+
+        // Graceful quit refusal MUST abort safely without mutating auth.json!
+        let err = core.switch_account(Provider::GrokBuild, acct_a.id.clone(), false);
+        assert!(matches!(err, Err(CoreError::AppQuitTimedOut { .. })));
+        let live_raw = fs_err::read_to_string(&grok_auth)?;
+        assert!(live_raw.contains("tok-b"));
+
+        // Explicit force_quit succeeds, restores tok-a, relaunches GUI app, restarts idle Rex pane.
+        let outcome = core.switch_account(Provider::GrokBuild, "Personal".to_owned(), true)?;
+        assert_eq!(outcome.restarted_gui_apps, vec!["Grok Build"]);
+        assert_eq!(outcome.restarted_rex_panes.len(), 1);
+        assert_eq!(outcome.restarted_rex_panes[0].block_id, "b-idle");
+        assert_eq!(outcome.busy_rex_panes.len(), 1);
+        assert_eq!(outcome.busy_rex_panes[0].block_id, "b-busy");
+        assert!(fs_err::read_to_string(&grok_auth)?.contains("tok-a"));
+
+        // Refreshing usage (18% <= 20% floor) should emit a single ReserveAlert with Project fallback!
+        let dash = core.refresh_usage(Some(Provider::GrokBuild), true)?;
+        assert_eq!(dash.pending_alerts.len(), 1);
+        assert_eq!(
+            dash.pending_alerts[0].fallback_account_label.as_deref(),
+            Some("Project")
+        );
+
+        Ok(())
+    }
+}

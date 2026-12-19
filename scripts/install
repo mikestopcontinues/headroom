@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Builds Release of AI Swap.app and the ai-swap CLI, verifies codesign,
+# atomically swaps /Applications/AI Swap.app (quitting any running copy first),
+# installs ~/.local/bin/ai-swap, and relaunches AI Swap.app.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+target_dir="${1:-/Applications}"
+app_name="AI Swap.app"
+dest_app="$target_dir/$app_name"
+bundle_id="dev.aiswap.AiSwap"
+
+if [[ "$target_dir" == "/Applications" || "$target_dir" == "$HOME/Applications" ]]; then
+    branch="$(git rev-parse --abbrev-ref HEAD)"
+    if [[ "$branch" != "master" ]]; then
+        echo "Refusing to install to $target_dir from branch '$branch' (must be master)." >&2
+        exit 1
+    fi
+    if [[ -n "$(git status --porcelain)" ]]; then
+        echo "Refusing to install to $target_dir with uncommitted changes." >&2
+        exit 1
+    fi
+fi
+
+commit="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+build_num="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+
+echo "==> Building Rust core & CLI (Release)"
+scripts/build-core
+MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path core/Cargo.toml --package ai-swap-cli --release --target aarch64-apple-darwin
+
+echo "==> Generating Xcode project & building Release app"
+xcodegen generate --spec apps/macos/project.yml --quiet
+xcodebuild -project apps/macos/AiSwap.xcodeproj -scheme AiSwap \
+    -configuration Release \
+    -destination platform=macOS \
+    -derivedDataPath build \
+    CURRENT_PROJECT_VERSION="$build_num" \
+    AI_SWAP_COMMIT="$commit" \
+    -quiet build
+
+built="$root/build/Build/Products/Release/$app_name"
+if [[ ! -d "$built" ]]; then
+    echo "Expected Release bundle at $built" >&2
+    exit 1
+fi
+
+staging="$target_dir/.${app_name}.staging.$$"
+previous="$target_dir/.${app_name}.previous.$$"
+
+cleanup() {
+    rm -rf "$staging"
+    if [[ -d "$previous" && ! -d "$dest_app" ]]; then
+        mv "$previous" "$dest_app"
+    fi
+    rm -rf "$previous"
+}
+trap cleanup EXIT
+
+cp -R "$built" "$staging"
+codesign --verify --strict "$staging"
+
+# Unregister build/ copy from LaunchServices so macOS only knows the installed copy.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$built" >/dev/null 2>&1 || true
+rm -rf "$built"
+
+# Quit running installed app cleanly by bundle ID.
+osascript -l JavaScript -e '
+ObjC.import("AppKit");
+function run(argv) {
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
+  for (let i = 0; i < apps.count; i++) {
+    apps.objectAtIndex(i).terminate();
+  }
+}
+' "$bundle_id" >/dev/null 2>&1 || true
+
+for _ in $(seq 1 40); do
+    running="$(osascript -l JavaScript -e '
+ObjC.import("AppKit");
+function run(argv) {
+  return $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]).count;
+}
+' "$bundle_id" 2>/dev/null || echo 0)"
+    if [[ "$running" == "0" ]]; then
+        break
+    fi
+    sleep 0.15
+done
+
+if [[ -d "$dest_app" ]]; then
+    mv "$dest_app" "$previous"
+fi
+mv "$staging" "$dest_app"
+rm -rf "$previous"
+
+# Install companion CLI binary into ~/.local/bin/ai-swap atomically (avoids vnode codesign SIGKILL)
+mkdir -p "$HOME/.local/bin"
+cli_staging="$HOME/.local/bin/.ai-swap.staging.$$"
+cp "$root/core/target/aarch64-apple-darwin/release/ai-swap" "$cli_staging"
+chmod 755 "$cli_staging"
+mv -f "$cli_staging" "$HOME/.local/bin/ai-swap"
+
+echo "==> Installed $dest_app (commit $commit) and ~/.local/bin/ai-swap"
+open "$dest_app"

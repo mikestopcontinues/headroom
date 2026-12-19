@@ -1,0 +1,16 @@
+# Build artifacts
+/build/
+/core/target/
+/core/swift/Generated/
+/core/swift/.build/
+/core/swift/.swiftpm/
+/apps/shared/.build/
+/apps/shared/.swiftpm/
+/apps/macos/*.xcodeproj/
+
+# OS & editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/

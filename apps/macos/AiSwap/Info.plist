@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AiSwapDataFolder</key>
+	<string>$(AI_SWAP_DATA_FOLDER)</string>
+	<key>AiSwapCommit</key>
+	<string>$(AI_SWAP_COMMIT)</string>
+</dict>
+</plist>
