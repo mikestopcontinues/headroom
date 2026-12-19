@@ -418,22 +418,22 @@ private struct AccountRowView: View {
                         count: account.usage.windows.count)
                     : [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 3) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
                     ForEach(account.usage.windows, id: \.id) { window in
                         HStack(spacing: 4) {
                             Text(window.label)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(.caption)
+                                .foregroundStyle(.primary.opacity(0.88))
                                 .lineLimit(1)
                             Text("\(Int(window.remainingPercent.rounded()))%")
-                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.primary)
                             if let windowReset = Presentation.formatResetSummary(
                                 iso: window.resetsAtIso
                             ) {
                                 Text("· \(windowReset)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary.opacity(0.75))
                                     .lineLimit(1)
                             }
                         }
@@ -441,13 +441,13 @@ private struct AccountRowView: View {
                 }
             } else if let err = account.usage.errorMessage {
                 Text(err)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.8))
                     .lineLimit(1)
             } else if let reset = Presentation.formatResetSummary(iso: account.nextResetAtIso) {
                 Text(reset)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.8))
             }
         }
     }
