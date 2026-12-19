@@ -2,83 +2,181 @@ import AiSwapCore
 import AppKit
 import SwiftUI
 
-@MainActor
+/// Flat, backdrop-free vector brand marks for each supported AI service so the
+/// menu bar, popover cards, and Settings share one crisp monochrome icon family.
 enum ProviderIcon {
-    private static var cache: [Provider: NSImage] = [:]
+    static func drawMark(
+        for provider: Provider,
+        in rect: NSRect,
+        color: NSColor
+    ) {
+        NSGraphicsContext.saveGraphicsState()
+        color.setStroke()
+        color.setFill()
 
-    static func bundleID(for provider: Provider) -> String {
         switch provider {
         case .claude:
-            return "com.anthropic.claudefordesktop"
+            drawClaudeBurst(in: rect)
         case .codex:
-            return "com.openai.codex"
+            drawCodexKnot(in: rect)
         case .antigravity:
-            return "com.google.antigravity"
+            drawAntigravityArch(in: rect)
         case .grokBuild:
-            return "com.todesktop.230313mzl4w4u92"
+            drawGrokSlash(in: rect)
         }
+
+        NSGraphicsContext.restoreGraphicsState()
     }
 
-    static func fallbackAppPath(for provider: Provider) -> String {
-        switch provider {
-        case .claude:
-            return "/Applications/Claude.app"
-        case .codex:
-            return "/Applications/ChatGPT.app"
-        case .antigravity:
-            return "/Applications/Antigravity.app"
-        case .grokBuild:
-            return "/Applications/Grok Build.app"
+    /// Anthropic / Claude 8-ray radial starburst.
+    private static func drawClaudeBurst(in rect: NSRect) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let outer = min(rect.width, rect.height) * 0.46
+        let inner = outer * 0.20
+
+        let path = NSBezierPath()
+        path.lineCapStyle = .round
+        path.lineWidth = max(1.3, min(rect.width, rect.height) * 0.115)
+
+        let rayCount = 8
+        for idx in 0..<rayCount {
+            let angle = (CGFloat(idx) / CGFloat(rayCount)) * 2 * .pi + (.pi / 8)
+            let radius = (idx % 2 == 0) ? outer : outer * 0.84
+            path.move(
+                to: NSPoint(
+                    x: cx + cos(angle) * inner,
+                    y: cy + sin(angle) * inner
+                )
+            )
+            path.line(
+                to: NSPoint(
+                    x: cx + cos(angle) * radius,
+                    y: cy + sin(angle) * radius
+                )
+            )
         }
+        path.stroke()
     }
 
-    static func fallbackSymbolName(for provider: Provider) -> String {
-        switch provider {
-        case .claude:
-            return "sparkles"
-        case .codex:
-            return "cpu"
-        case .antigravity:
-            return "paperplane.fill"
-        case .grokBuild:
-            return "hammer.fill"
+    /// OpenAI / Codex 6-loop geometric rosette knot.
+    private static func drawCodexKnot(in rect: NSRect) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let size = min(rect.width, rect.height)
+        let orbit = size * 0.20
+        let loopRadius = size * 0.21
+
+        let path = NSBezierPath()
+        path.lineWidth = max(1.1, size * 0.085)
+        path.lineJoinStyle = .round
+
+        for idx in 0..<6 {
+            let angle = (CGFloat(idx) / 6.0) * 2 * .pi
+            let px = cx + cos(angle) * orbit
+            let py = cy + sin(angle) * orbit
+            let oval = NSRect(
+                x: px - loopRadius,
+                y: py - loopRadius,
+                width: loopRadius * 2,
+                height: loopRadius * 2
+            )
+            path.appendOval(in: oval)
         }
+        path.stroke()
     }
 
-    static func nsImage(for provider: Provider) -> NSImage {
-        if let cached = cache[provider] {
-            return cached
+    /// Google Antigravity swept A-arch ribbon.
+    private static func drawAntigravityArch(in rect: NSRect) {
+        let side = min(rect.width, rect.height)
+        let ox = rect.midX - side / 2
+        let oy = rect.midY - side / 2
+        let point: (CGFloat, CGFloat) -> NSPoint = { normX, normY in
+            NSPoint(x: ox + normX * side, y: oy + normY * side)
         }
-        let workspace = NSWorkspace.shared
-        let appURL = workspace.urlForApplication(withBundleIdentifier: bundleID(for: provider))
-        let resolvedPath = appURL?.path ?? fallbackAppPath(for: provider)
 
-        let image: NSImage
-        if FileManager.default.fileExists(atPath: resolvedPath) {
-            image = workspace.icon(forFile: resolvedPath)
-        } else if let symbol = NSImage(
-            systemSymbolName: fallbackSymbolName(for: provider),
-            accessibilityDescription: nil
-        ) {
-            image = symbol
-        } else {
-            image = NSImage(size: NSSize(width: 16, height: 16))
+        let arch = NSBezierPath()
+        arch.lineCapStyle = .round
+        arch.lineJoinStyle = .round
+        arch.lineWidth = max(1.5, side * 0.145)
+        arch.move(to: point(0.16, 0.15))
+        arch.curve(
+            to: point(0.50, 0.86),
+            controlPoint1: point(0.28, 0.48),
+            controlPoint2: point(0.39, 0.86)
+        )
+        arch.curve(
+            to: point(0.84, 0.15),
+            controlPoint1: point(0.61, 0.86),
+            controlPoint2: point(0.72, 0.48)
+        )
+        arch.stroke()
+
+        // Subtle curved inner bridge for immediate "A" readability at small sizes.
+        let bridge = NSBezierPath()
+        bridge.lineCapStyle = .round
+        bridge.lineWidth = max(1.2, side * 0.105)
+        bridge.move(to: point(0.32, 0.40))
+        bridge.curve(
+            to: point(0.68, 0.40),
+            controlPoint1: point(0.44, 0.46),
+            controlPoint2: point(0.56, 0.46)
+        )
+        bridge.stroke()
+    }
+
+    /// xAI / Grok open ring sliced diagonally.
+    private static func drawGrokSlash(in rect: NSRect) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let side = min(rect.width, rect.height)
+        let radius = side * 0.35
+
+        let ring = NSBezierPath()
+        ring.lineCapStyle = .round
+        ring.lineWidth = max(1.35, side * 0.12)
+        // Open crescent leaving a clean break in the upper-right for the slash.
+        ring.appendArc(
+            withCenter: NSPoint(x: cx, y: cy),
+            radius: radius,
+            startAngle: 52,
+            endAngle: 355,
+            clockwise: false
+        )
+        ring.stroke()
+
+        let slash = NSBezierPath()
+        slash.lineCapStyle = .round
+        slash.lineWidth = max(1.4, side * 0.125)
+        slash.move(to: NSPoint(x: cx - side * 0.34, y: cy - side * 0.34))
+        slash.line(to: NSPoint(x: cx + side * 0.40, y: cy + side * 0.40))
+        slash.stroke()
+    }
+
+    static func templateImage(for provider: Provider, size: CGFloat) -> NSImage {
+        let image = NSImage(
+            size: NSSize(width: size, height: size),
+            flipped: false
+        ) { rect in
+            drawMark(for: provider, in: rect.insetBy(dx: 0.5, dy: 0.5), color: .black)
+            return true
         }
-        cache[provider] = image
+        image.isTemplate = true
         return image
     }
 }
 
 struct ProviderIconView: View {
     let provider: Provider
-    var size: CGFloat = 16
+    var size: CGFloat = 15
 
     var body: some View {
-        Image(nsImage: ProviderIcon.nsImage(for: provider))
+        Image(nsImage: ProviderIcon.templateImage(for: provider, size: size))
+            .renderingMode(.template)
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            .foregroundStyle(.primary)
     }
 }

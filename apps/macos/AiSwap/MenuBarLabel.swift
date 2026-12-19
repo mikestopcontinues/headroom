@@ -4,8 +4,8 @@ import AppModels
 import SwiftUI
 
 private struct PinnedMeterItem {
-    let icon: NSImage
-    let percent: String
+    let provider: Provider
+    let valueText: String
     let health: ReserveHealth
     let width: CGFloat
 }
@@ -14,9 +14,8 @@ struct MenuBarLabel: View {
     let model: AppModel
 
     var body: some View {
-        // Composite the status icon + health dot and all pinned provider icons + percentages
-        // into a single Retina NSImage so NSStatusBarButton renders every pinned provider
-        // cleanly with its native app icon instead of dropping nested SwiftUI views.
+        // Composite the status icon + health dot and all pinned flat provider marks +
+        // numeric headroom (without `%` to keep the menu bar tight) into a single Retina NSImage.
         Image(
             nsImage: renderMenuBarStrip(
                 worstHealth: model.snapshot.worstHealth,
@@ -31,22 +30,22 @@ struct MenuBarLabel: View {
         meters: [(provider: Provider, text: String, health: ReserveHealth)]
     ) -> NSImage {
         let barHeight: CGFloat = 18
-        let iconSize: CGFloat = 14
+        let iconSize: CGFloat = 13
         let iconTextGap: CGFloat = 3
-        let itemGap: CGFloat = 9
+        let itemGap: CGFloat = 8
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
 
         let baseIconWidth: CGFloat = 18
         let leadingAfterBase: CGFloat = meters.isEmpty ? 0 : 7
 
         let prepared: [PinnedMeterItem] = meters.map { meter in
-            let percentText = percentOnly(from: meter.text)
+            let compactValue = numericOnly(from: meter.text)
             let textWidth = ceil(
-                (percentText as NSString).size(withAttributes: [.font: font]).width
+                (compactValue as NSString).size(withAttributes: [.font: font]).width
             )
             return PinnedMeterItem(
-                icon: ProviderIcon.nsImage(for: meter.provider),
-                percent: percentText,
+                provider: meter.provider,
+                valueText: compactValue,
                 health: meter.health,
                 width: iconSize + iconTextGap + textWidth
             )
@@ -89,45 +88,37 @@ struct MenuBarLabel: View {
                 NSBezierPath(ovalIn: dotRect).fill()
             }
 
-            // 2. Pinned provider icons + percentage labels.
+            // 2. Flat backdrop-free provider marks + compact numeric headroom (no `%`).
             var cursorX = baseIconWidth + leadingAfterBase
             for item in prepared {
+                let tint: NSColor
+                switch item.health {
+                case .breached:
+                    tint = .systemRed
+                case .approaching:
+                    tint = .systemOrange
+                case .healthy, .unknown:
+                    tint = .labelColor
+                }
+
                 let iconRect = NSRect(
                     x: cursorX,
                     y: (barHeight - iconSize) / 2,
                     width: iconSize,
                     height: iconSize
                 )
-                NSGraphicsContext.saveGraphicsState()
-                let clipPath = NSBezierPath(
-                    roundedRect: iconRect,
-                    xRadius: 3.2,
-                    yRadius: 3.2
-                )
-                clipPath.addClip()
-                item.icon.draw(in: iconRect)
-                NSGraphicsContext.restoreGraphicsState()
-
-                let textColor: NSColor
-                switch item.health {
-                case .breached:
-                    textColor = .systemRed
-                case .approaching:
-                    textColor = .systemOrange
-                case .healthy, .unknown:
-                    textColor = .labelColor
-                }
+                ProviderIcon.drawMark(for: item.provider, in: iconRect, color: tint)
 
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
-                    .foregroundColor: textColor,
+                    .foregroundColor: tint,
                 ]
-                let textSize = (item.percent as NSString).size(withAttributes: attrs)
+                let textSize = (item.valueText as NSString).size(withAttributes: attrs)
                 let textPoint = NSPoint(
                     x: cursorX + iconSize + iconTextGap,
                     y: (barHeight - textSize.height) / 2 + 0.5
                 )
-                (item.percent as NSString).draw(at: textPoint, withAttributes: attrs)
+                (item.valueText as NSString).draw(at: textPoint, withAttributes: attrs)
 
                 cursorX += item.width + itemGap
             }
@@ -138,11 +129,14 @@ struct MenuBarLabel: View {
         return image
     }
 
-    private func percentOnly(from meterText: String) -> String {
+    private func numericOnly(from meterText: String) -> String {
+        let valuePart: String
         if let spaceIdx = meterText.firstIndex(of: " ") {
-            return String(meterText[meterText.index(after: spaceIdx)...])
+            valuePart = String(meterText[meterText.index(after: spaceIdx)...])
+        } else {
+            valuePart = meterText
         }
-        return meterText
+        return valuePart.replacingOccurrences(of: "%", with: "")
     }
 
     private func healthNSColor(_ health: ReserveHealth) -> NSColor? {
