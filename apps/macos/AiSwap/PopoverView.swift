@@ -295,11 +295,14 @@ private struct ProviderSectionView: View {
                     Button("Sign In via CLI…", action: onCliLogin)
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
-                .frame(width: 20)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
 
             if card.accounts.isEmpty {
