@@ -27,7 +27,9 @@ use crate::resets::{
     CLAUDE_CODE_USER_AGENT, fetch_codex_reset_credits, fetch_grok_reset_credits,
     parse_claude_reset_credits, parse_codex_reset_credits, redeem_reset_for_account,
 };
-use crate::store::{KeychainStore, StorePaths, current_username, vault_keychain_service};
+use crate::store::{
+    KeychainStore, StorePaths, atomic_write_bytes, current_username, vault_keychain_service,
+};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(12);
 const RATE_LIMIT_BACKOFF_MINUTES: i64 = 15;
@@ -421,7 +423,7 @@ impl LiveUsageFetcher {
             );
         };
 
-        let Some(token) = extract_grok_access_token(&raw) else {
+        let Some(mut token) = extract_grok_access_token(&raw) else {
             return Self::preserve_with_error(
                 &account.usage,
                 UsageStatus::Unavailable,
@@ -431,11 +433,41 @@ impl LiveUsageFetcher {
             );
         };
 
-        let credits_resp = self
+        // Proactively refresh if expires_at has passed.
+        if grok_token_is_expired(&raw, now)
+            && let Some((fresh_token, updated_raw)) =
+                refresh_grok_oidc_token(&self.client, &raw, now)
+        {
+            token = fresh_token;
+            let _ = keychain.set_generic(&vault_service, "auth_json", &updated_raw);
+            if account.is_active {
+                let _ = atomic_write_bytes(&grok_auth_path(paths), updated_raw.as_bytes(), 0o600);
+            }
+        }
+
+        let mut credits_resp = self
             .client
             .get("https://cli-chat-proxy.grok.com/v1/billing?format=credits")
             .bearer_auth(&token)
             .send();
+
+        // Retry once with refreshed OIDC token on HTTP 401.
+        if let Ok(ref r) = credits_resp
+            && r.status().as_u16() == 401
+            && let Some((fresh_token, updated_raw)) =
+                refresh_grok_oidc_token(&self.client, &raw, now)
+        {
+            token = fresh_token;
+            let _ = keychain.set_generic(&vault_service, "auth_json", &updated_raw);
+            if account.is_active {
+                let _ = atomic_write_bytes(&grok_auth_path(paths), updated_raw.as_bytes(), 0o600);
+            }
+            credits_resp = self
+                .client
+                .get("https://cli-chat-proxy.grok.com/v1/billing?format=credits")
+                .bearer_auth(&token)
+                .send();
+        }
 
         match credits_resp {
             Ok(r) if r.status().as_u16() == 429 => {
@@ -566,6 +598,79 @@ fn extract_grok_access_token(raw: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn grok_token_is_expired(raw: &str, now: Timestamp) -> bool {
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    for entry in map.values() {
+        if let Some(exp_str) = entry.get("expires_at").and_then(Value::as_str)
+            && let Ok(exp_ts) = exp_str.parse::<Timestamp>()
+        {
+            return now.as_second() + 300 >= exp_ts.as_second();
+        }
+    }
+    false
+}
+
+fn refresh_grok_oidc_token(client: &Client, raw: &str, now: Timestamp) -> Option<(String, String)> {
+    let mut root: Value = serde_json::from_str(raw).ok()?;
+    let map = root.as_object_mut()?;
+    let (_k, entry) = map.iter_mut().next()?;
+    let obj = entry.as_object_mut()?;
+
+    let refresh_token = obj
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())?
+        .to_owned();
+    let issuer = obj
+        .get("oidc_issuer")
+        .and_then(Value::as_str)
+        .unwrap_or("https://auth.x.ai")
+        .trim_end_matches('/')
+        .to_owned();
+    let client_id = obj
+        .get("oidc_client_id")
+        .and_then(Value::as_str)
+        .unwrap_or("b1a00492-073a-47ea-816f-4c329264a828")
+        .to_owned();
+
+    let token_url = format!("{issuer}/oauth2/token");
+    let resp = client
+        .post(&token_url)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client_id.as_str()),
+            ("refresh_token", refresh_token.as_str()),
+        ])
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().ok()?;
+    let new_access = body.get("access_token").and_then(Value::as_str)?.to_owned();
+    let new_refresh = body
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let expires_in = body
+        .get("expires_in")
+        .and_then(Value::as_i64)
+        .unwrap_or(3600);
+
+    obj.insert("key".to_owned(), Value::String(new_access.clone()));
+    if let Some(rt) = new_refresh {
+        obj.insert("refresh_token".to_owned(), Value::String(rt));
+    }
+    if let Ok(new_exp) = now.checked_add(Span::new().seconds(expires_in)) {
+        obj.insert("expires_at".to_owned(), Value::String(new_exp.to_string()));
+    }
+
+    let updated_raw = serde_json::to_string_pretty(&root).ok()?;
+    Some((new_access, updated_raw))
 }
 
 pub fn parse_claude_usage_json(
