@@ -918,6 +918,12 @@ pub fn parse_agy_usage_json(
     })
 }
 
+fn moneyish_val(v: Option<&Value>) -> Option<f64> {
+    let val = v?;
+    val.as_f64()
+        .or_else(|| val.get("val").and_then(Value::as_f64))
+}
+
 pub fn parse_grok_usage_json(
     credits_json: &Value,
     monthly_json: Option<&Value>,
@@ -925,15 +931,18 @@ pub fn parse_grok_usage_json(
     manual_reset: Option<&str>,
 ) -> UsageSnapshot {
     let mut windows = Vec::new();
+    let credits_cfg = credits_json.get("config").unwrap_or(credits_json);
 
-    if let Some(used_pct) = credits_json
+    if let Some(used_pct) = credits_cfg
         .get("creditUsagePercent")
-        .or_else(|| credits_json.get("usedPercent"))
+        .or_else(|| credits_cfg.get("usedPercent"))
         .and_then(Value::as_f64)
     {
-        let reset = credits_json
-            .get("billingPeriodEnd")
-            .or_else(|| credits_json.get("resetsAt"))
+        let reset = credits_cfg
+            .get("currentPeriod")
+            .and_then(|p| p.get("end"))
+            .or_else(|| credits_cfg.get("billingPeriodEnd"))
+            .or_else(|| credits_cfg.get("resetsAt"))
             .and_then(Value::as_str)
             .map(ToOwned::to_owned);
         windows.push(QuotaWindow {
@@ -945,25 +954,26 @@ pub fn parse_grok_usage_json(
         });
     }
 
-    if let Some(monthly) = monthly_json
-        && let (Some(limit), Some(used)) = (
-            monthly.get("monthlyLimit").and_then(Value::as_f64),
-            monthly.get("used").and_then(Value::as_f64),
-        )
-        && limit > 0.0
-    {
-        let remaining_pct = (((limit - used) / limit) * 100.0).clamp(0.0, 100.0);
-        let reset = monthly
-            .get("billingPeriodEnd")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        windows.push(QuotaWindow {
-            id: "grok-monthly".to_owned(),
-            label: "Monthly Pool".to_owned(),
-            kind: QuotaWindowKind::Monthly,
-            remaining_percent: remaining_pct,
-            resets_at_iso: reset,
-        });
+    if let Some(monthly_root) = monthly_json {
+        let monthly = monthly_root.get("config").unwrap_or(monthly_root);
+        if let (Some(limit), Some(used)) = (
+            moneyish_val(monthly.get("monthlyLimit")),
+            moneyish_val(monthly.get("used")),
+        ) && limit > 0.0
+        {
+            let remaining_pct = (((limit - used) / limit) * 100.0).clamp(0.0, 100.0);
+            let reset = monthly
+                .get("billingPeriodEnd")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            windows.push(QuotaWindow {
+                id: "grok-monthly".to_owned(),
+                label: "Monthly Pool".to_owned(),
+                kind: QuotaWindowKind::Monthly,
+                remaining_percent: remaining_pct,
+                resets_at_iso: reset,
+            });
+        }
     }
 
     let tightest = tightest_remaining(&windows);
@@ -978,9 +988,9 @@ pub fn parse_grok_usage_json(
         tightest_remaining_percent: tightest,
         next_reset_at_iso: next_reset,
         fetched_at_iso: Some(now.to_string()),
-        plan_name: credits_json
+        plan_name: credits_cfg
             .get("plan")
-            .or_else(|| credits_json.get("tier"))
+            .or_else(|| credits_cfg.get("tier"))
             .and_then(Value::as_str)
             .map(ToOwned::to_owned),
         error_message: None,
