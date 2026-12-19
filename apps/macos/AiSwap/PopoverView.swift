@@ -15,65 +15,75 @@ struct PopoverView: View {
             headerBar
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let pending = model.pendingForceQuit {
-                        forceQuitCard(pending)
-                    }
-
-                    if !model.snapshot.busyRexPanes.isEmpty {
-                        busyRexCard(model.snapshot.busyRexPanes)
-                    }
-
-                    if !model.hasAnyEnrolledAccounts {
-                        emptyImportCard
-                    }
-
-                    if let capturingProvider {
-                        captureInlineForm(provider: capturingProvider)
-                    }
-
-                    ForEach(model.snapshot.providers, id: \.provider) { card in
-                        ProviderCardView(
-                            card: card,
-                            isBusy: model.isSwitching,
-                            onSwitch: { acct in
-                                Task {
-                                    await model.switchAccount(
-                                        provider: card.provider,
-                                        accountId: acct.id,
-                                        accountLabel: acct.label
-                                    )
-                                }
-                            },
-                            onRedeemReset: { acct, creditId in
-                                Task {
-                                    await model.redeemReset(
-                                        provider: card.provider,
-                                        accountId: acct.id,
-                                        creditId: creditId
-                                    )
-                                }
-                            },
-                            onBeginCapture: {
-                                captureLabel = ""
-                                captureFloor = card.accounts.isEmpty ? 20 : 0
-                                capturingProvider = card.provider
-                            },
-                            onCliLogin: {
-                                model.openCliLogin(provider: card.provider)
-                            }
-                        )
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                if let pending = model.pendingForceQuit {
+                    forceQuitBanner(pending)
+                    Divider()
                 }
-                .padding(12)
+
+                if !model.snapshot.busyRexPanes.isEmpty {
+                    busyRexBanner(model.snapshot.busyRexPanes)
+                    Divider()
+                }
+
+                if !model.hasAnyEnrolledAccounts {
+                    emptyImportBanner
+                    Divider()
+                }
+
+                if let capturingProvider {
+                    captureInlineForm(provider: capturingProvider)
+                    Divider()
+                }
+
+                ForEach(Array(model.snapshot.providers.enumerated()), id: \.element.provider) {
+                    index,
+                    card in
+                    if index > 0 {
+                        Divider()
+                            .padding(.horizontal, 14)
+                    }
+
+                    ProviderSectionView(
+                        card: card,
+                        isBusy: model.isSwitching,
+                        onSwitch: { acct in
+                            Task {
+                                await model.switchAccount(
+                                    provider: card.provider,
+                                    accountId: acct.id,
+                                    accountLabel: acct.label
+                                )
+                            }
+                        },
+                        onRedeemReset: { acct, creditId in
+                            Task {
+                                await model.redeemReset(
+                                    provider: card.provider,
+                                    accountId: acct.id,
+                                    creditId: creditId
+                                )
+                            }
+                        },
+                        onBeginCapture: {
+                            captureLabel = ""
+                            captureFloor = card.accounts.isEmpty ? 20 : 0
+                            capturingProvider = card.provider
+                        },
+                        onCliLogin: {
+                            model.openCliLogin(provider: card.provider)
+                        }
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
             }
-            .frame(minHeight: 420, idealHeight: 540, maxHeight: 620)
 
             Divider()
             footerBar
         }
-        .frame(width: 416)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             model.reloadDashboard()
         }
@@ -109,62 +119,57 @@ struct PopoverView: View {
             .buttonStyle(.borderless)
             .help("Settings")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
 
-    private func forceQuitCard(_ pending: PendingForceQuit) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(
-                "\(pending.appName) did not quit cleanly",
-                systemImage: "exclamationmark.triangle.fill"
-            )
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.orange)
+    private func forceQuitBanner(_ pending: PendingForceQuit) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
 
-            Text(
-                "Switch to '\(pending.accountLabel)' was aborted safely to protect app data. "
-                    + "Close open dialogs or force quit to retry."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-            HStack {
-                Button("Cancel") {
-                    model.dismissForceQuit()
-                }
-                .controlSize(.small)
-
-                Spacer()
-
-                Button("Force Quit & Retry", role: .destructive) {
-                    Task { await model.confirmForceQuitSwitch() }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(pending.appName) did not quit cleanly")
+                    .font(.subheadline.weight(.semibold))
+                Text(
+                    "Switch to '\(pending.accountLabel)' aborted safely. Close open dialogs or force quit."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
+
+            Spacer()
+
+            Button("Cancel") {
+                model.dismissForceQuit()
+            }
+            .controlSize(.small)
+
+            Button("Force Quit & Retry", role: .destructive) {
+                Task { await model.confirmForceQuitSwitch() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.small)
         }
-        .padding(10)
-        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
-    private func busyRexCard(_ panes: [RexPaneInfo]) -> some View {
+    private func busyRexBanner(_ panes: [RexPaneInfo]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Busy Rex CLI Panes (\(panes.count))", systemImage: "terminal")
+            Text("Busy Rex CLI Panes (\(panes.count))")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
 
             ForEach(panes, id: \.blockId) { pane in
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(pane.cliName) · \(pane.sessionLabel)")
-                            .font(.caption.weight(.medium))
-                        Text(pane.cwd ?? pane.blockLabel)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text("\(pane.cliName) · \(pane.sessionLabel)")
+                        .font(.caption.weight(.medium))
+                    Text(pane.cwd ?? pane.blockLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     Spacer()
                     Button("Restart") {
                         Task { await model.restartRexPane(pane) }
@@ -173,16 +178,16 @@ struct PopoverView: View {
                 }
             }
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
-    private var emptyImportCard: some View {
+    private var emptyImportBanner: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Migrate existing switchers")
+                Text("Import existing accounts")
                     .font(.subheadline.weight(.medium))
-                Text("Import saved accounts from cswap, cdswap, and codex-auth.")
+                Text("Pull saved Claude, Codex, Antigravity, and Grok Build logins.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -193,52 +198,45 @@ struct PopoverView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private func captureInlineForm(provider: Provider) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Save current \(Presentation.providerName(provider)) login")
+        HStack(spacing: 10) {
+            Text(Presentation.providerName(provider))
                 .font(.subheadline.weight(.semibold))
 
             TextField("Slot name (e.g. Personal, Work)", text: $captureLabel)
                 .textFieldStyle(.roundedBorder)
 
-            HStack {
-                Text("Min reserve floor: \(captureFloor)%")
-                    .font(.caption)
-                    .monospacedDigit()
-                Spacer()
-                Stepper("", value: $captureFloor, in: 0...95, step: 5)
-                    .labelsHidden()
-                    .controlSize(.small)
-            }
+            Stepper("Min \(captureFloor)%", value: $captureFloor, in: 0...95, step: 5)
+                .font(.caption.monospacedDigit())
+                .controlSize(.small)
+                .fixedSize()
 
-            HStack {
-                Button("Cancel") {
-                    capturingProvider = nil
-                }
-                .controlSize(.small)
-                Spacer()
-                Button("Save Account") {
-                    let chosenLabel = captureLabel
-                    let chosenFloor = UInt8(captureFloor)
-                    capturingProvider = nil
-                    Task {
-                        await model.captureCurrent(
-                            provider: provider,
-                            label: chosenLabel,
-                            floorPercent: chosenFloor
-                        )
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            Button("Cancel") {
+                capturingProvider = nil
             }
+            .controlSize(.small)
+
+            Button("Save") {
+                let chosenLabel = captureLabel
+                let chosenFloor = UInt8(captureFloor)
+                capturingProvider = nil
+                Task {
+                    await model.captureCurrent(
+                        provider: provider,
+                        label: chosenLabel,
+                        floorPercent: chosenFloor
+                    )
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private var footerBar: some View {
@@ -247,12 +245,12 @@ struct PopoverView: View {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
-                    .lineLimit(2)
+                    .lineLimit(1)
             } else if let banner = model.lastBannerMessage {
                 Text(banner)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(1)
             } else {
                 Text("Personal reserves protected")
                     .font(.caption)
@@ -268,12 +266,12 @@ struct PopoverView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
     }
 }
 
-private struct ProviderCardView: View {
+private struct ProviderSectionView: View {
     let card: ProviderCard
     let isBusy: Bool
     let onSwitch: (AccountView) -> Void
@@ -284,19 +282,10 @@ private struct ProviderCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                ProviderIconView(provider: card.provider, size: 17)
+                ProviderIconView(provider: card.provider, size: 15)
 
                 Text(Presentation.providerName(card.provider))
                     .font(.subheadline.weight(.semibold))
-
-                if card.guiAppRunning {
-                    Text("\(Presentation.providerGuiAppName(card.provider)) open")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.secondary.opacity(0.14), in: Capsule())
-                        .foregroundStyle(.secondary)
-                }
 
                 Spacer()
 
@@ -304,12 +293,12 @@ private struct ProviderCardView: View {
                     Button("Capture Current Account…", action: onBeginCapture)
                     Button("Sign In via CLI…", action: onCliLogin)
                 } label: {
-                    Image(systemName: "plus.circle")
-                        .font(.system(size: 13))
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
-                .frame(width: 22)
+                .frame(width: 20)
             }
 
             if card.accounts.isEmpty {
@@ -322,7 +311,7 @@ private struct ProviderCardView: View {
                         .controlSize(.mini)
                 }
             } else {
-                VStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(card.accounts, id: \.id) { acct in
                         AccountRowView(
                             account: acct,
@@ -334,8 +323,6 @@ private struct ProviderCardView: View {
                 }
             }
         }
-        .padding(10)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -347,12 +334,12 @@ private struct AccountRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Button {
-                if !account.isActive {
-                    onSelect()
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Button {
+                    if !account.isActive {
+                        onSelect()
+                    }
+                } label: {
                     HStack(spacing: 6) {
                         Image(
                             systemName: account.isActive
@@ -364,47 +351,13 @@ private struct AccountRowView: View {
                         Text(account.label)
                             .font(.callout.weight(account.isActive ? .semibold : .regular))
                             .lineLimit(1)
-
-                        if let plan = account.planName, !plan.isEmpty {
-                            Text(plan)
-                                .font(.caption2)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(.secondary.opacity(0.14), in: Capsule())
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        Text(Presentation.formatRemainingPercent(account.tightestRemainingPercent))
-                            .font(.callout.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(healthColor(account.reserveHealth))
                     }
-
-                    CapacityBar(
-                        remainingPercent: account.tightestRemainingPercent,
-                        reserveFloorPercent: account.reserveFloorPercent,
-                        health: account.reserveHealth
-                    )
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(isBusy)
+                .buttonStyle(.plain)
+                .disabled(isBusy)
 
-            HStack(spacing: 6) {
-                if let reset = Presentation.formatResetSummary(iso: account.nextResetAtIso) {
-                    Text(reset)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if let err = account.usage.errorMessage {
-                    Text(err)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
+                Spacer(minLength: 8)
 
                 if account.reserveFloorPercent > 0 {
                     Text("Min \(account.reserveFloorPercent)%")
@@ -444,38 +397,59 @@ private struct AccountRowView: View {
                     .controlSize(.mini)
                     .fixedSize()
                 }
+
+                Text(Presentation.formatRemainingPercent(account.tightestRemainingPercent))
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(healthColor(account.reserveHealth))
+                    .frame(minWidth: 58, alignment: .trailing)
             }
 
+            CapacityBar(
+                remainingPercent: account.tightestRemainingPercent,
+                reserveFloorPercent: account.reserveFloorPercent,
+                health: account.reserveHealth
+            )
+
             if !account.usage.windows.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
+                let columns =
+                    account.usage.windows.count <= 2
+                    ? Array(
+                        repeating: GridItem(.flexible(), spacing: 14),
+                        count: account.usage.windows.count)
+                    : [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 3) {
                     ForEach(account.usage.windows, id: \.id) { window in
-                        HStack(spacing: 6) {
+                        HStack(spacing: 4) {
                             Text(window.label)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Spacer()
-                            Text("\(Int(window.remainingPercent.rounded()))% left")
+                                .lineLimit(1)
+                            Text("\(Int(window.remainingPercent.rounded()))%")
                                 .font(.caption2.weight(.medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary)
                             if let windowReset = Presentation.formatResetSummary(
                                 iso: window.resetsAtIso
                             ) {
                                 Text("· \(windowReset)")
                                     .font(.caption2)
                                     .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
                             }
                         }
                     }
                 }
-                .padding(.top, 2)
+            } else if let err = account.usage.errorMessage {
+                Text(err)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if let reset = Presentation.formatResetSummary(iso: account.nextResetAtIso) {
+                Text(reset)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(8)
-        .background(
-            account.isActive
-                ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.03),
-            in: RoundedRectangle(cornerRadius: 7)
-        )
     }
 
     private func creditMenuLabel(_ credit: ResetCredit) -> String {
@@ -521,24 +495,24 @@ private struct CapacityBar: View {
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(.secondary.opacity(0.18))
-                    .frame(height: 5)
+                    .frame(height: 4)
 
                 if remainingPercent != nil {
                     Capsule()
                         .fill(barColor)
-                        .frame(width: width * fillFraction, height: 5)
+                        .frame(width: width * fillFraction, height: 4)
                 }
 
                 if reserveFloorPercent > 0 {
                     Rectangle()
                         .fill(.primary.opacity(0.55))
-                        .frame(width: 1.5, height: 9)
+                        .frame(width: 1.5, height: 8)
                         .offset(x: max(0, width * floorFraction - 0.75))
                 }
             }
             .frame(maxHeight: .infinity, alignment: .center)
         }
-        .frame(height: 10)
+        .frame(height: 9)
     }
 
     private var barColor: Color {
