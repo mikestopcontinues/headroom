@@ -231,13 +231,24 @@ extension AppModel {
                 pendingAlerts: snapshot.pendingAlerts
             )
         )
-        Task {
+        settingsSaveTask?.cancel()
+        settingsSaveTask = Task {
             do {
-                _ = try await Task.detached(priority: .userInitiated) {
+                let saved = try await Task.detached(priority: .userInitiated) {
                     try core.updateSettings(settings: settings)
                 }.value
-                await reloadDashboardAsync()
+                guard !Task.isCancelled else { return }
+                setSnapshot(
+                    DashboardSnapshot(
+                        providers: snapshot.providers,
+                        worstHealth: snapshot.worstHealth,
+                        settings: saved,
+                        busyRexPanes: snapshot.busyRexPanes,
+                        pendingAlerts: snapshot.pendingAlerts
+                    )
+                )
             } catch {
+                guard !Task.isCancelled else { return }
                 setError(formatError(error))
             }
         }

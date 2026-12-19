@@ -46,3 +46,56 @@ import Testing
     #expect(Presentation.reserveAlertTitle(alert) == "Claude (Personal) at 20% left")
     #expect(Presentation.reserveAlertBody(alert).contains("Switch to Work"))
 }
+
+@Test func alignedQuotaRowsPlaceFiveHourLeftAndWeeklyRightConsistently() {
+    let agyWindows = [
+        QuotaWindow(
+            id: "gemini-weekly",
+            label: "Gemini Weekly",
+            kind: .weekly,
+            remainingPercent: 96,
+            resetsAtIso: nil
+        ),
+        QuotaWindow(
+            id: "gemini-5h",
+            label: "Gemini 5h",
+            kind: .fiveHour,
+            remainingPercent: 86,
+            resetsAtIso: nil
+        ),
+        QuotaWindow(
+            id: "3p-weekly",
+            label: "Claude/GPT Weekly",
+            kind: .weekly,
+            remainingPercent: 100,
+            resetsAtIso: nil
+        ),
+        QuotaWindow(
+            id: "3p-5h",
+            label: "Claude/GPT 5h",
+            kind: .fiveHour,
+            remainingPercent: 100,
+            resetsAtIso: nil
+        ),
+    ]
+    let rows = Presentation.alignedQuotaRows(from: agyWindows)
+    #expect(rows.count == 2)
+    #expect(rows[0].fiveHour?.id == "gemini-5h")
+    #expect(rows[0].weekly?.id == "gemini-weekly")
+    #expect(rows[1].fiveHour?.id == "3p-5h")
+    #expect(rows[1].weekly?.id == "3p-weekly")
+
+    let grokOnlyWeekly = [
+        QuotaWindow(
+            id: "grok-weekly",
+            label: "Weekly Credits",
+            kind: .weekly,
+            remainingPercent: 40,
+            resetsAtIso: nil
+        )
+    ]
+    let grokRows = Presentation.alignedQuotaRows(from: grokOnlyWeekly)
+    #expect(grokRows.count == 1)
+    #expect(grokRows[0].fiveHour == nil)
+    #expect(grokRows[0].weekly?.id == "grok-weekly")
+}

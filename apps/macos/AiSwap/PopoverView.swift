@@ -40,8 +40,9 @@ struct PopoverView: View {
                     index,
                     card in
                     if index > 0 {
-                        Divider()
-                            .padding(.horizontal, 14)
+                        Rectangle()
+                            .fill(.primary.opacity(0.24))
+                            .frame(height: 1.5)
                     }
 
                     ProviderSectionView(
@@ -411,31 +412,14 @@ private struct AccountRowView: View {
             )
 
             if !account.usage.windows.isEmpty {
-                let columns =
-                    account.usage.windows.count <= 2
-                    ? Array(
-                        repeating: GridItem(.flexible(), spacing: 14),
-                        count: account.usage.windows.count)
-                    : [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
-                    ForEach(account.usage.windows, id: \.id) { window in
-                        HStack(spacing: 4) {
-                            Text(window.label)
-                                .font(.caption)
-                                .foregroundStyle(.primary.opacity(0.88))
-                                .lineLimit(1)
-                            Text("\(Int(window.remainingPercent.rounded()))%")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.primary)
-                            if let windowReset = Presentation.formatResetSummary(
-                                iso: window.resetsAtIso
-                            ) {
-                                Text("· \(windowReset)")
-                                    .font(.caption)
-                                    .foregroundStyle(.primary.opacity(0.75))
-                                    .lineLimit(1)
-                            }
+                let rows = Presentation.alignedQuotaRows(from: account.usage.windows)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            quotaCell(row.fiveHour)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            quotaCell(row.weekly)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
@@ -449,6 +433,30 @@ private struct AccountRowView: View {
                     .font(.caption)
                     .foregroundStyle(.primary.opacity(0.8))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func quotaCell(_ window: QuotaWindow?) -> some View {
+        if let window {
+            HStack(spacing: 4) {
+                Text(window.label)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                Text("\(Int(window.remainingPercent.rounded()))%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                if let windowReset = Presentation.formatResetSummary(iso: window.resetsAtIso) {
+                    Text("· \(windowReset)")
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.75))
+                        .lineLimit(1)
+                }
+            }
+        } else {
+            Color.clear
+                .frame(height: 1)
         }
     }
 

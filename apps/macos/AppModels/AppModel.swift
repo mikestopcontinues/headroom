@@ -20,6 +20,7 @@ public final class AppModel {
     let loginItem: LoginItemControlling
     let terminal: TerminalLaunching
     var pollTask: Task<Void, Never>?
+    var settingsSaveTask: Task<Void, Never>?
     var pendingRefresh: (provider: Provider?, force: Bool)?
     var isSleeping = false
     var sleepObserver: NSObjectProtocol?

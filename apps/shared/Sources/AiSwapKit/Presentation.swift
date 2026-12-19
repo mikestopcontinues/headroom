@@ -1,6 +1,18 @@
 import AiSwapCore
 import Foundation
 
+public struct AlignedQuotaRow: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let fiveHour: QuotaWindow?
+    public let weekly: QuotaWindow?
+
+    public init(id: String, fiveHour: QuotaWindow?, weekly: QuotaWindow?) {
+        self.id = id
+        self.fiveHour = fiveHour
+        self.weekly = weekly
+    }
+}
+
 public enum Presentation {
     public static func providerName(_ provider: Provider) -> String {
         switch provider {
@@ -127,5 +139,65 @@ public enum Presentation {
         }
         return "Hit your \(alert.reserveFloorPercent)% personal reserve floor. "
             + "Switch accounts to retain personal capacity."
+    }
+
+    /// Pairs quota windows into consistent `[5-hour | Weekly/Monthly]` rows so short-term
+    /// and weekly limits always sit in the exact same horizontal column across all providers.
+    public static func alignedQuotaRows(from windows: [QuotaWindow]) -> [AlignedQuotaRow] {
+        var order: [String] = []
+        var fiveHourByKey: [String: QuotaWindow] = [:]
+        var weeklyByKey: [String: QuotaWindow] = [:]
+        var extras: [AlignedQuotaRow] = []
+
+        for window in windows {
+            let groupKey = quotaGroupKey(for: window)
+            switch window.kind {
+            case .fiveHour:
+                if !order.contains(groupKey) {
+                    order.append(groupKey)
+                }
+                if fiveHourByKey[groupKey] == nil {
+                    fiveHourByKey[groupKey] = window
+                } else {
+                    extras.append(AlignedQuotaRow(id: window.id, fiveHour: window, weekly: nil))
+                }
+            case .weekly, .monthly, .custom:
+                if !order.contains(groupKey) {
+                    order.append(groupKey)
+                }
+                if weeklyByKey[groupKey] == nil {
+                    weeklyByKey[groupKey] = window
+                } else {
+                    extras.append(AlignedQuotaRow(id: window.id, fiveHour: nil, weekly: window))
+                }
+            }
+        }
+
+        var rows = order.map { key in
+            AlignedQuotaRow(
+                id: "row-\(key)",
+                fiveHour: fiveHourByKey[key],
+                weekly: weeklyByKey[key]
+            )
+        }
+        rows.append(contentsOf: extras)
+        return rows
+    }
+
+    private static func quotaGroupKey(for window: QuotaWindow) -> String {
+        let lower = window.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let suffixes = [
+            " weekly", " 5h", " 5-hour", " credits", " pool", " monthly",
+        ]
+        var base = lower
+        for suffix in suffixes where base.hasSuffix(suffix) {
+            base = String(base.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+        }
+        if base == "5-hour" || base == "5h" || base == "weekly" || base == "monthly"
+            || base.isEmpty
+        {
+            return "default"
+        }
+        return base
     }
 }
