@@ -249,12 +249,12 @@ struct PopoverView: View {
             } else if let banner = model.lastBannerMessage {
                 Text(banner)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.8))
                     .lineLimit(1)
             } else {
                 Text("Personal reserves protected")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.72))
             }
 
             Spacer()
@@ -264,7 +264,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.borderless)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.8))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -361,8 +361,8 @@ private struct AccountRowView: View {
 
                 if account.reserveFloorPercent > 0 {
                     Text("Min \(account.reserveFloorPercent)%")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.primary.opacity(0.78))
                 }
 
                 if !account.isActive {
