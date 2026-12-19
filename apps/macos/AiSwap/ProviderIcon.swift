@@ -20,7 +20,7 @@ enum ProviderIcon {
         case .codex:
             drawCodexKnot(in: rect)
         case .antigravity:
-            drawAntigravityArch(in: rect)
+            drawAntigravityBell(in: rect)
         case .grokBuild:
             drawGrokSlash(in: rect)
         }
@@ -86,8 +86,8 @@ enum ProviderIcon {
         path.stroke()
     }
 
-    /// Google Antigravity swept A-arch ribbon.
-    private static func drawAntigravityArch(in rect: NSRect) {
+    /// Google Antigravity filled organic bell curve (flat monochrome silhouette).
+    private static func drawAntigravityBell(in rect: NSRect) {
         let side = min(rect.width, rect.height)
         let ox = rect.midX - side / 2
         let oy = rect.midY - side / 2
@@ -95,34 +95,46 @@ enum ProviderIcon {
             NSPoint(x: ox + normX * side, y: oy + normY * side)
         }
 
-        let arch = NSBezierPath()
-        arch.lineCapStyle = .round
-        arch.lineJoinStyle = .round
-        arch.lineWidth = max(1.5, side * 0.145)
-        arch.move(to: point(0.16, 0.15))
-        arch.curve(
-            to: point(0.50, 0.86),
-            controlPoint1: point(0.28, 0.48),
-            controlPoint2: point(0.39, 0.86)
+        let bell = NSBezierPath()
+        bell.move(to: point(0.13, 0.15))
+        // Left outer bell flank up to rounded dome apex.
+        bell.curve(
+            to: point(0.50, 0.89),
+            controlPoint1: point(0.28, 0.30),
+            controlPoint2: point(0.31, 0.89)
         )
-        arch.curve(
-            to: point(0.84, 0.15),
-            controlPoint1: point(0.61, 0.86),
-            controlPoint2: point(0.72, 0.48)
+        // Right outer bell flank down to right foot.
+        bell.curve(
+            to: point(0.87, 0.15),
+            controlPoint1: point(0.69, 0.89),
+            controlPoint2: point(0.72, 0.30)
         )
-        arch.stroke()
-
-        // Subtle curved inner bridge for immediate "A" readability at small sizes.
-        let bridge = NSBezierPath()
-        bridge.lineCapStyle = .round
-        bridge.lineWidth = max(1.2, side * 0.105)
-        bridge.move(to: point(0.32, 0.40))
-        bridge.curve(
-            to: point(0.68, 0.40),
-            controlPoint1: point(0.44, 0.46),
-            controlPoint2: point(0.56, 0.46)
+        // Rounded right foot tip into inner arch.
+        bell.curve(
+            to: point(0.77, 0.12),
+            controlPoint1: point(0.90, 0.11),
+            controlPoint2: point(0.83, 0.09)
         )
-        bridge.stroke()
+        // Inner arch rising to central vault.
+        bell.curve(
+            to: point(0.50, 0.48),
+            controlPoint1: point(0.66, 0.22),
+            controlPoint2: point(0.61, 0.48)
+        )
+        // Inner arch descending to left foot.
+        bell.curve(
+            to: point(0.23, 0.12),
+            controlPoint1: point(0.39, 0.48),
+            controlPoint2: point(0.34, 0.22)
+        )
+        // Rounded left foot tip back to start.
+        bell.curve(
+            to: point(0.13, 0.15),
+            controlPoint1: point(0.17, 0.09),
+            controlPoint2: point(0.10, 0.11)
+        )
+        bell.close()
+        bell.fill()
     }
 
     /// xAI / Grok open ring sliced diagonally.
