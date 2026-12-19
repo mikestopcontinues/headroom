@@ -68,12 +68,15 @@ struct PopoverView: View {
                 }
                 .padding(12)
             }
-            .frame(maxHeight: 540)
+            .frame(minHeight: 420, idealHeight: 540, maxHeight: 620)
 
             Divider()
             footerBar
         }
-        .frame(width: 400)
+        .frame(width: 416)
+        .onAppear {
+            model.reloadDashboard()
+        }
     }
 
     private var headerBar: some View {
@@ -409,6 +412,14 @@ private struct AccountRowView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if !account.isActive {
+                    Button("Switch") {
+                        onSelect()
+                    }
+                    .controlSize(.mini)
+                    .disabled(isBusy)
+                }
+
                 if account.usage.availableResetsCount > 0 {
                     Menu {
                         if account.usage.resetCredits.isEmpty {
@@ -435,15 +446,28 @@ private struct AccountRowView: View {
                 }
             }
 
-            if account.isActive && account.usage.windows.count > 1 {
-                HStack(spacing: 8) {
-                    ForEach(account.usage.windows.prefix(3), id: \.id) { window in
-                        let rem = Int(window.remainingPercent.rounded())
-                        Text("\(window.label): \(rem)%")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+            if !account.usage.windows.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(account.usage.windows, id: \.id) { window in
+                        HStack(spacing: 6) {
+                            Text(window.label)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int(window.remainingPercent.rounded()))% left")
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            if let windowReset = Presentation.formatResetSummary(
+                                iso: window.resetsAtIso
+                            ) {
+                                Text("· \(windowReset)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
                     }
                 }
+                .padding(.top, 2)
             }
         }
         .padding(8)
