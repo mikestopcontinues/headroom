@@ -134,7 +134,13 @@ struct MenuBarLabel: View {
     ) {
         let radius = rect.width / 2
         let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        NSColor.labelColor.withAlphaComponent(0.22).setFill()
+
+        let isEmpty = remainingPercent.map { $0 <= 0.0 } ?? false
+        if isEmpty {
+            NSColor(calibratedRed: 0.42, green: 0.24, blue: 0.24, alpha: 0.55).setFill()
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.22).setFill()
+        }
         track.fill()
 
         if let remainingPercent {
@@ -160,18 +166,6 @@ struct MenuBarLabel: View {
                 meterBarColor(for: health).setFill()
                 fillPath.fill()
             }
-        }
-
-        if floorPercent > 0 {
-            let tickY = rect.minY + rect.height * CGFloat(Double(floorPercent) / 100.0)
-            let tickRect = NSRect(
-                x: rect.minX - 0.5,
-                y: tickY - 0.5,
-                width: rect.width + 1.0,
-                height: 1.0
-            )
-            NSColor.labelColor.withAlphaComponent(0.75).setFill()
-            tickRect.fill()
         }
     }
 

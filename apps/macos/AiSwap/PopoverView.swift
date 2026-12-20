@@ -531,9 +531,14 @@ private struct CapacityBar: View {
             let fillFraction = max(0, min(1, (remainingPercent ?? 0) / 100.0))
             let floorFraction = max(0, min(1, Double(reserveFloorPercent) / 100.0))
 
+            let isEmpty = remainingPercent.map { $0 <= 0.0 } ?? false
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(.primary.opacity(0.18))
+                    .fill(
+                        isEmpty
+                            ? Color(red: 0.42, green: 0.24, blue: 0.24).opacity(0.55)
+                            : Color.primary.opacity(0.18)
+                    )
                     .frame(height: 5)
 
                 if remainingPercent != nil {
