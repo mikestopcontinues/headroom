@@ -1,6 +1,28 @@
 import AiSwapCore
 import Foundation
 
+public struct PinnedBarMeter: Equatable, Sendable {
+    public let provider: Provider
+    public let weeklyRemaining: Double?
+    public let fiveHourRemaining: Double?
+    public let reserveFloorPercent: UInt8
+    public let health: ReserveHealth
+
+    public init(
+        provider: Provider,
+        weeklyRemaining: Double?,
+        fiveHourRemaining: Double?,
+        reserveFloorPercent: UInt8,
+        health: ReserveHealth
+    ) {
+        self.provider = provider
+        self.weeklyRemaining = weeklyRemaining
+        self.fiveHourRemaining = fiveHourRemaining
+        self.reserveFloorPercent = reserveFloorPercent
+        self.health = health
+    }
+}
+
 public struct AlignedQuotaRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let fiveHour: QuotaWindow?
@@ -208,15 +230,49 @@ public enum Presentation {
         return .healthy
     }
 
-    /// Orders quota windows deterministically by group with `5h` always before `1w`/`1m`.
+    /// Builds dual-bar menu bar meter data (`1w` first/left, `5h` second/right) from an active account.
+    public static func pinnedBarMeter(
+        provider: Provider,
+        account: AccountView?,
+        health: ReserveHealth
+    ) -> PinnedBarMeter {
+        guard let account else {
+            return PinnedBarMeter(
+                provider: provider,
+                weeklyRemaining: nil,
+                fiveHourRemaining: nil,
+                reserveFloorPercent: 0,
+                health: health
+            )
+        }
+        let weeklyMin = account.usage.windows
+            .filter { $0.kind != .fiveHour }
+            .map { max(0, min(100, $0.remainingPercent)) }
+            .min()
+        let fiveHourMin = account.usage.windows
+            .filter { $0.kind == .fiveHour }
+            .map { max(0, min(100, $0.remainingPercent)) }
+            .min()
+        let resolvedWeekly =
+            weeklyMin ?? (fiveHourMin == nil ? account.tightestRemainingPercent : nil)
+        return PinnedBarMeter(
+            provider: provider,
+            weeklyRemaining: resolvedWeekly,
+            fiveHourRemaining: fiveHourMin,
+            reserveFloorPercent: account.reserveFloorPercent,
+            health: health
+        )
+    }
+
+    /// Orders quota windows deterministically by group with `1w`/`1m` ALWAYS before `5h`.
     public static func orderedWindows(from windows: [QuotaWindow]) -> [QuotaWindow] {
         var result: [QuotaWindow] = []
         for row in alignedQuotaRows(from: windows) {
-            if let shortWin = row.fiveHour {
-                result.append(shortWin)
-            }
             if let longWin = row.weekly {
                 result.append(longWin)
+            }
+            if let shortWin = row.fiveHour {
+                result.append(shortWin)
             }
         }
         return result

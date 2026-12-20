@@ -123,6 +123,19 @@ public final class AppModel {
         }
     }
 
+    public var pinnedBarMeters: [PinnedBarMeter] {
+        let pinnedSet = Set(snapshot.settings.pinnedProviders)
+        return snapshot.providers.compactMap { card in
+            guard pinnedSet.contains(card.provider) else { return nil }
+            let active = card.accounts.first(where: \.isActive)
+            return Presentation.pinnedBarMeter(
+                provider: card.provider,
+                account: active,
+                health: card.worstHealth
+            )
+        }
+    }
+
     public var pinnedMenuBarSummaryText: String? {
         let meters = pinnedMenuBarMeters
         guard !meters.isEmpty else { return nil }

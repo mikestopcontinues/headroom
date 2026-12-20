@@ -1,25 +1,20 @@
 import AiSwapCore
+import AiSwapKit
 import AppKit
 import AppModels
 import SwiftUI
-
-private struct PinnedMeterItem {
-    let provider: Provider
-    let valueText: String
-    let health: ReserveHealth
-    let width: CGFloat
-}
 
 struct MenuBarLabel: View {
     let model: AppModel
 
     var body: some View {
-        // Composite the status icon + health dot and all pinned flat provider marks +
-        // numeric headroom (without `%` to keep the menu bar tight) into a single Retina NSImage.
+        // When no providers are pinned, show the AI pinched star + health dot.
+        // When providers are pinned, show only the pinned flat service marks +
+        // dual thin vertical bars (1w left, 5h right) always colored green/amber/red.
         Image(
             nsImage: renderMenuBarStrip(
                 worstHealth: model.snapshot.worstHealth,
-                meters: model.pinnedMenuBarMeters
+                meters: model.pinnedBarMeters
             )
         )
         .accessibilityLabel("AI Swap")
@@ -27,104 +22,169 @@ struct MenuBarLabel: View {
 
     private func renderMenuBarStrip(
         worstHealth: ReserveHealth,
-        meters: [(provider: Provider, text: String, health: ReserveHealth)]
+        meters: [PinnedBarMeter]
     ) -> NSImage {
         let barHeight: CGFloat = 18
+
+        if meters.isEmpty {
+            return renderStarOnly(worstHealth: worstHealth, barHeight: barHeight)
+        }
+
         let iconSize: CGFloat = 13
-        let iconTextGap: CGFloat = 3
+        let iconBarGap: CGFloat = 2.5
         let itemGap: CGFloat = 8
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        let dualBarWidth: CGFloat = 2.5
+        let dualBarGap: CGFloat = 1.5
+        let singleBarWidth: CGFloat = 3.5
+        let meterHeight: CGFloat = 13
 
-        let baseIconWidth: CGFloat = 18
-        let leadingAfterBase: CGFloat = meters.isEmpty ? 0 : 7
-
-        let prepared: [PinnedMeterItem] = meters.map { meter in
-            let compactValue = numericOnly(from: meter.text)
-            let textWidth = ceil(
-                (compactValue as NSString).size(withAttributes: [.font: font]).width
-            )
-            return PinnedMeterItem(
-                provider: meter.provider,
-                valueText: compactValue,
-                health: meter.health,
-                width: iconSize + iconTextGap + textWidth
-            )
+        let widths: [CGFloat] = meters.map { meter in
+            let hasDual = meter.weeklyRemaining != nil && meter.fiveHourRemaining != nil
+            let barsWidth = hasDual ? (dualBarWidth * 2 + dualBarGap) : singleBarWidth
+            return iconSize + iconBarGap + barsWidth
         }
 
-        let metersWidth = prepared.enumerated().reduce(CGFloat(0)) { acc, pair in
-            acc + pair.element.width + (pair.offset > 0 ? itemGap : 0)
+        let totalWidth = widths.enumerated().reduce(CGFloat(0)) { acc, pair in
+            acc + pair.element + (pair.offset > 0 ? itemGap : 0)
         }
-        let totalWidth = baseIconWidth + leadingAfterBase + metersWidth
-        let dotColor = healthNSColor(worstHealth)
 
         let image = NSImage(
             size: NSSize(width: totalWidth, height: barHeight),
             flipped: false
         ) { _ in
-            // 1. Base AI pinched star icon + worst-case health dot.
-            let starRect = NSRect(
-                x: 0.5,
-                y: (barHeight - 14) / 2,
-                width: 14,
-                height: 14
-            )
-            ProviderIcon.drawPinchedStar(in: starRect, color: .labelColor)
+            var cursorX: CGFloat = 0
+            let barY = (barHeight - meterHeight) / 2
 
-            if let dotColor {
-                let dotRect = NSRect(x: baseIconWidth - 5.5, y: 2, width: 5, height: 5)
-                dotColor.setFill()
-                NSBezierPath(ovalIn: dotRect).fill()
-            }
-
-            // 2. Flat backdrop-free provider marks + compact numeric headroom (no `%`).
-            var cursorX = baseIconWidth + leadingAfterBase
-            for item in prepared {
-                let tint: NSColor
-                switch item.health {
-                case .breached:
-                    tint = .systemRed
-                case .approaching:
-                    tint = .systemOrange
-                case .healthy, .unknown:
-                    tint = .labelColor
-                }
-
+            for (idx, meter) in meters.enumerated() {
                 let iconRect = NSRect(
                     x: cursorX,
                     y: (barHeight - iconSize) / 2,
                     width: iconSize,
                     height: iconSize
                 )
-                ProviderIcon.drawMark(for: item.provider, in: iconRect, color: tint)
+                ProviderIcon.drawMark(for: meter.provider, in: iconRect, color: .labelColor)
 
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: font,
-                    .foregroundColor: tint,
-                ]
-                let textSize = (item.valueText as NSString).size(withAttributes: attrs)
-                let textPoint = NSPoint(
-                    x: cursorX + iconSize + iconTextGap,
-                    y: (barHeight - textSize.height) / 2 + 0.5
-                )
-                (item.valueText as NSString).draw(at: textPoint, withAttributes: attrs)
+                let barStartX = cursorX + iconSize + iconBarGap
+                if let weekly = meter.weeklyRemaining, let fiveHour = meter.fiveHourRemaining {
+                    // Dual micro-bars: 1w on left, 5h on right.
+                    drawVerticalBar(
+                        in: NSRect(
+                            x: barStartX,
+                            y: barY,
+                            width: dualBarWidth,
+                            height: meterHeight
+                        ),
+                        remainingPercent: weekly,
+                        floorPercent: meter.reserveFloorPercent
+                    )
+                    drawVerticalBar(
+                        in: NSRect(
+                            x: barStartX + dualBarWidth + dualBarGap,
+                            y: barY,
+                            width: dualBarWidth,
+                            height: meterHeight
+                        ),
+                        remainingPercent: fiveHour,
+                        floorPercent: meter.reserveFloorPercent
+                    )
+                } else {
+                    let singleRem = meter.weeklyRemaining ?? meter.fiveHourRemaining
+                    drawVerticalBar(
+                        in: NSRect(
+                            x: barStartX,
+                            y: barY,
+                            width: singleBarWidth,
+                            height: meterHeight
+                        ),
+                        remainingPercent: singleRem,
+                        floorPercent: meter.reserveFloorPercent
+                    )
+                }
 
-                cursorX += item.width + itemGap
+                cursorX += widths[idx] + itemGap
             }
 
             return true
         }
-        image.isTemplate = (meters.isEmpty && worstHealth == .unknown)
+        image.isTemplate = false
         return image
     }
 
-    private func numericOnly(from meterText: String) -> String {
-        let valuePart: String
-        if let spaceIdx = meterText.firstIndex(of: " ") {
-            valuePart = String(meterText[meterText.index(after: spaceIdx)...])
-        } else {
-            valuePart = meterText
+    private func renderStarOnly(worstHealth: ReserveHealth, barHeight: CGFloat) -> NSImage {
+        let width: CGFloat = 18
+        let dotColor = healthNSColor(worstHealth)
+        let image = NSImage(size: NSSize(width: width, height: barHeight), flipped: false) { _ in
+            let starRect = NSRect(x: 0.5, y: (barHeight - 14) / 2, width: 14, height: 14)
+            ProviderIcon.drawPinchedStar(in: starRect, color: .labelColor)
+            if let dotColor {
+                let dotRect = NSRect(x: width - 5.5, y: 2, width: 5, height: 5)
+                dotColor.setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+            }
+            return true
         }
-        return valuePart.replacingOccurrences(of: "%", with: "")
+        image.isTemplate = (worstHealth == .unknown)
+        return image
+    }
+
+    private func drawVerticalBar(
+        in rect: NSRect,
+        remainingPercent: Double?,
+        floorPercent: UInt8
+    ) {
+        let radius = rect.width / 2
+        let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        NSColor.labelColor.withAlphaComponent(0.22).setFill()
+        track.fill()
+
+        if let remainingPercent {
+            let clamped = max(0, min(100, remainingPercent))
+            let health = Presentation.windowHealth(
+                remainingPercent: clamped,
+                floorPercent: floorPercent
+            )
+            let fillHeight = rect.height * CGFloat(clamped / 100.0)
+            if fillHeight > 0.5 {
+                let fillRect = NSRect(
+                    x: rect.minX,
+                    y: rect.minY,
+                    width: rect.width,
+                    height: fillHeight
+                )
+                let fillPath = NSBezierPath(
+                    roundedRect: fillRect,
+                    xRadius: radius,
+                    yRadius: radius
+                )
+                meterBarColor(for: health).setFill()
+                fillPath.fill()
+            }
+        }
+
+        if floorPercent > 0 {
+            let tickY = rect.minY + rect.height * CGFloat(Double(floorPercent) / 100.0)
+            let tickRect = NSRect(
+                x: rect.minX - 0.5,
+                y: tickY - 0.5,
+                width: rect.width + 1.0,
+                height: 1.0
+            )
+            NSColor.labelColor.withAlphaComponent(0.75).setFill()
+            tickRect.fill()
+        }
+    }
+
+    private func meterBarColor(for health: ReserveHealth) -> NSColor {
+        switch health {
+        case .healthy:
+            return .systemGreen
+        case .approaching:
+            return .systemOrange
+        case .breached:
+            return .systemRed
+        case .unknown:
+            return .secondaryLabelColor
+        }
     }
 
     private func healthNSColor(_ health: ReserveHealth) -> NSColor? {

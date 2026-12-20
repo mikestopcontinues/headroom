@@ -123,5 +123,5 @@ import Testing
     )
     #expect(Presentation.shortWindowLabel(for: win5h) == "5h")
     #expect(Presentation.shortWindowLabel(for: win1w) == "1w")
-    #expect(Presentation.orderedWindows(from: [win1w, win5h]).map(\.id) == ["5h", "1w"])
+    #expect(Presentation.orderedWindows(from: [win5h, win1w]).map(\.id) == ["1w", "5h"])
 }
