@@ -179,9 +179,9 @@ public enum Presentation {
         case "weekly (opus)":
             return "1w Op"
         case "gemini 5h":
-            return "Gem 5h"
+            return "5h"
         case "gemini weekly":
-            return "Gem 1w"
+            return "1w"
         case "claude/gpt 5h":
             return "3P 5h"
         case "claude/gpt weekly":
