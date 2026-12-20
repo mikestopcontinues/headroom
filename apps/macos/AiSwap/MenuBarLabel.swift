@@ -134,31 +134,17 @@ struct MenuBarLabel: View {
     ) {
         let radius = rect.width / 2
         let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-
-        let health: ReserveHealth =
-            remainingPercent.map {
-                Presentation.windowHealth(
-                    remainingPercent: max(0, min(100, $0)),
-                    floorPercent: floorPercent
-                )
-            } ?? .unknown
-
-        if health == .breached {
-            // Keep breached / 0% bars unmistakably red even when fill height is 0.
-            NSColor.systemRed.withAlphaComponent(0.38).setFill()
-            track.fill()
-            NSColor.systemRed.withAlphaComponent(0.95).setStroke()
-            track.lineWidth = 0.75
-            track.stroke()
-        } else {
-            NSColor.labelColor.withAlphaComponent(0.22).setFill()
-            track.fill()
-        }
+        NSColor.labelColor.withAlphaComponent(0.22).setFill()
+        track.fill()
 
         if let remainingPercent {
             let clamped = max(0, min(100, remainingPercent))
+            let health = Presentation.windowHealth(
+                remainingPercent: clamped,
+                floorPercent: floorPercent
+            )
             let fillHeight = rect.height * CGFloat(clamped / 100.0)
-            let visibleFill = (health == .breached) ? max(2.0, fillHeight) : fillHeight
+            let visibleFill = (health == .breached) ? max(2.5, fillHeight) : fillHeight
             if visibleFill > 0.5 {
                 let fillRect = NSRect(
                     x: rect.minX,

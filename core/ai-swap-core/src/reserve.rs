@@ -9,7 +9,7 @@ use jiff::Timestamp;
 
 use crate::model::{AccountRecord, QuotaWindow, ReserveAlert, ReserveHealth};
 
-pub const APPROACHING_MARGIN_PERCENT: f64 = 10.0;
+pub const APPROACHING_MARGIN_PERCENT: f64 = 20.0;
 pub const REARM_HYSTERESIS_PERCENT: f64 = 5.0;
 
 /// Returns the smallest `remaining_percent` across all active quota windows, clamped to `0..=100`.
@@ -41,13 +41,11 @@ pub fn next_reset_iso(
 }
 
 /// Evaluates reserve health for an account given its tightest remaining percentage and single floor.
+/// Amber spans `(floor, floor + 20%]` (so `>0%..=20%` when floor is `0%`), and `<= floor` is red.
 pub fn evaluate_health(tightest_remaining: Option<f64>, floor_percent: u8) -> ReserveHealth {
     let Some(remaining) = tightest_remaining else {
         return ReserveHealth::Unknown;
     };
-    if floor_percent == 0 {
-        return ReserveHealth::Healthy;
-    }
     let floor = f64::from(floor_percent);
     if remaining <= floor {
         ReserveHealth::Breached
@@ -204,11 +202,14 @@ mod tests {
     }
 
     #[test]
-    fn health_bands_follow_floor_and_ten_percent_margin() {
+    fn health_bands_follow_floor_and_twenty_percent_margin() {
         assert_eq!(evaluate_health(None, 25), ReserveHealth::Unknown);
-        assert_eq!(evaluate_health(Some(5.0), 0), ReserveHealth::Healthy);
-        assert_eq!(evaluate_health(Some(35.1), 25), ReserveHealth::Healthy);
-        assert_eq!(evaluate_health(Some(35.0), 25), ReserveHealth::Approaching);
+        assert_eq!(evaluate_health(Some(20.1), 0), ReserveHealth::Healthy);
+        assert_eq!(evaluate_health(Some(20.0), 0), ReserveHealth::Approaching);
+        assert_eq!(evaluate_health(Some(5.0), 0), ReserveHealth::Approaching);
+        assert_eq!(evaluate_health(Some(0.0), 0), ReserveHealth::Breached);
+        assert_eq!(evaluate_health(Some(45.1), 25), ReserveHealth::Healthy);
+        assert_eq!(evaluate_health(Some(45.0), 25), ReserveHealth::Approaching);
         assert_eq!(evaluate_health(Some(25.1), 25), ReserveHealth::Approaching);
         assert_eq!(evaluate_health(Some(25.0), 25), ReserveHealth::Breached);
         assert_eq!(evaluate_health(Some(10.0), 25), ReserveHealth::Breached);

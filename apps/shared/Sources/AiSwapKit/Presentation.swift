@@ -213,21 +213,16 @@ public enum Presentation {
     }
 
     /// Evaluates an individual window's bar health against an account's reserve floor.
+    /// Amber spans `(floor, floor + 20%]` (so `>0%..=20%` when floor is `0%`), and `<= floor` is red.
     public static func windowHealth(
         remainingPercent: Double,
         floorPercent: UInt8
     ) -> ReserveHealth {
-        if remainingPercent <= 0.0 {
-            return .breached
-        }
-        if floorPercent == 0 {
-            return .healthy
-        }
         let floor = Double(floorPercent)
         if remainingPercent <= floor {
             return .breached
         }
-        if remainingPercent <= floor + 10.0 {
+        if remainingPercent <= floor + 20.0 {
             return .approaching
         }
         return .healthy

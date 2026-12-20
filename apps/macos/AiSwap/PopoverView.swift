@@ -533,15 +533,12 @@ private struct CapacityBar: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(
-                        health == .breached
-                            ? Color.red.opacity(0.32) : Color.primary.opacity(0.18)
-                    )
+                    .fill(.primary.opacity(0.18))
                     .frame(height: 5)
 
                 if remainingPercent != nil {
                     let fillWidth = width * fillFraction
-                    let visibleWidth = (health == .breached) ? max(3, fillWidth) : fillWidth
+                    let visibleWidth = (health == .breached) ? max(4, fillWidth) : fillWidth
                     Capsule()
                         .fill(barColor)
                         .frame(width: min(width, visibleWidth), height: 5)
