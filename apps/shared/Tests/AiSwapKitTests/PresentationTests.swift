@@ -99,3 +99,29 @@ import Testing
     #expect(grokRows[0].fiveHour == nil)
     #expect(grokRows[0].weekly?.id == "grok-weekly")
 }
+
+@Test func compactDurationAndShortLabelsMatchMeterFormat() {
+    let now = Presentation.parseIsoDate("2026-12-19T12:00:00Z")!
+    #expect(Presentation.formatCompactDuration(iso: "2026-12-19T12:42:00Z", now: now) == "42m")
+    #expect(Presentation.formatCompactDuration(iso: "2026-12-19T15:42:00Z", now: now) == "3h 42m")
+    #expect(Presentation.formatCompactDuration(iso: "2026-12-24T18:00:00Z", now: now) == "5d 06h")
+    #expect(Presentation.formatCompactDuration(iso: nil, now: now) == "--")
+
+    let win5h = QuotaWindow(
+        id: "5h",
+        label: "5-hour",
+        kind: .fiveHour,
+        remainingPercent: 62,
+        resetsAtIso: nil
+    )
+    let win1w = QuotaWindow(
+        id: "1w",
+        label: "Weekly",
+        kind: .weekly,
+        remainingPercent: 80,
+        resetsAtIso: nil
+    )
+    #expect(Presentation.shortWindowLabel(for: win5h) == "5h")
+    #expect(Presentation.shortWindowLabel(for: win1w) == "1w")
+    #expect(Presentation.orderedWindows(from: [win1w, win5h]).map(\.id) == ["5h", "1w"])
+}

@@ -61,26 +61,14 @@ struct MenuBarLabel: View {
             size: NSSize(width: totalWidth, height: barHeight),
             flipped: false
         ) { _ in
-            // 1. Base AI Swap icon + worst-case health dot.
-            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            if let base = NSImage(
-                systemSymbolName: "arrow.triangle.2.circlepath",
-                accessibilityDescription: "AI Swap"
-            )?.withSymbolConfiguration(symbolConfig) {
-                let tinted = base.copy() as? NSImage ?? base
-                tinted.isTemplate = false
-                tinted.lockFocus()
-                NSColor.labelColor.set()
-                NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
-                tinted.unlockFocus()
-                let symbolRect = NSRect(
-                    x: 0,
-                    y: (barHeight - tinted.size.height) / 2,
-                    width: tinted.size.width,
-                    height: tinted.size.height
-                )
-                tinted.draw(in: symbolRect)
-            }
+            // 1. Base AI pinched star icon + worst-case health dot.
+            let starRect = NSRect(
+                x: 0.5,
+                y: (barHeight - 14) / 2,
+                width: 14,
+                height: 14
+            )
+            ProviderIcon.drawPinchedStar(in: starRect, color: .labelColor)
 
             if let dotColor {
                 let dotRect = NSRect(x: baseIconWidth - 5.5, y: 2, width: 5, height: 5)

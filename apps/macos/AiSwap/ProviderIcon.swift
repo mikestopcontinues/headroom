@@ -28,6 +28,49 @@ enum ProviderIcon {
         NSGraphicsContext.restoreGraphicsState()
     }
 
+    /// 4-point concave AI pinched star for the main menu bar icon.
+    static func drawPinchedStar(in rect: NSRect, color: NSColor) {
+        NSGraphicsContext.saveGraphicsState()
+        color.setFill()
+
+        let cx = rect.midX
+        let cy = rect.midY
+        let radius = min(rect.width, rect.height) * 0.48
+        let pinch = radius * 0.14
+
+        let top = NSPoint(x: cx, y: cy + radius)
+        let right = NSPoint(x: cx + radius, y: cy)
+        let bottom = NSPoint(x: cx, y: cy - radius)
+        let left = NSPoint(x: cx - radius, y: cy)
+
+        let star = NSBezierPath()
+        star.move(to: top)
+        star.curve(
+            to: right,
+            controlPoint1: NSPoint(x: cx + pinch, y: cy + pinch),
+            controlPoint2: NSPoint(x: cx + pinch, y: cy + pinch)
+        )
+        star.curve(
+            to: bottom,
+            controlPoint1: NSPoint(x: cx + pinch, y: cy - pinch),
+            controlPoint2: NSPoint(x: cx + pinch, y: cy - pinch)
+        )
+        star.curve(
+            to: left,
+            controlPoint1: NSPoint(x: cx - pinch, y: cy - pinch),
+            controlPoint2: NSPoint(x: cx - pinch, y: cy - pinch)
+        )
+        star.curve(
+            to: top,
+            controlPoint1: NSPoint(x: cx - pinch, y: cy + pinch),
+            controlPoint2: NSPoint(x: cx - pinch, y: cy + pinch)
+        )
+        star.close()
+        star.fill()
+
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
     /// Anthropic / Claude 8-ray radial starburst.
     private static func drawClaudeBurst(in rect: NSRect) {
         let cx = rect.midX

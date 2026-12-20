@@ -21,6 +21,7 @@ public final class AppModel {
     let terminal: TerminalLaunching
     var pollTask: Task<Void, Never>?
     var settingsSaveTask: Task<Void, Never>?
+    var messageAutoHideTask: Task<Void, Never>?
     var pendingRefresh: (provider: Provider?, force: Bool)?
     var isSleeping = false
     var sleepObserver: NSObjectProtocol?
@@ -247,16 +248,31 @@ public final class AppModel {
     }
 
     public func dismissMessages() {
+        messageAutoHideTask?.cancel()
+        messageAutoHideTask = nil
         lastBannerMessage = nil
         lastErrorMessage = nil
     }
 
+    /// Starts (or resets) a 10-second timer to hide any visible warning/banner once the user sees it.
+    public func markMessagesSeen() {
+        guard lastErrorMessage != nil || lastBannerMessage != nil else { return }
+        messageAutoHideTask?.cancel()
+        messageAutoHideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            self?.dismissMessages()
+        }
+    }
+
     func setBanner(_ message: String) {
         lastBannerMessage = message
+        messageAutoHideTask?.cancel()
     }
 
     func setError(_ message: String?) {
         lastErrorMessage = message
+        messageAutoHideTask?.cancel()
     }
 
     func setImportReport(_ report: ImportReport) {

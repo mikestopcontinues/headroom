@@ -141,6 +141,87 @@ public enum Presentation {
             + "Switch accounts to retain personal capacity."
     }
 
+    /// Compact short label for per-meter progress rows (`5h`, `1w`, `Gem 5h`, `3P 1w`, etc.).
+    public static func shortWindowLabel(for window: QuotaWindow) -> String {
+        let trimmed = window.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        switch lower {
+        case "5-hour", "5h":
+            return "5h"
+        case "weekly", "weekly credits":
+            return "1w"
+        case "monthly", "monthly pool":
+            return "1m"
+        case "weekly (sonnet)":
+            return "1w Son"
+        case "weekly (opus)":
+            return "1w Op"
+        case "gemini 5h":
+            return "Gem 5h"
+        case "gemini weekly":
+            return "Gem 1w"
+        case "claude/gpt 5h":
+            return "3P 5h"
+        case "claude/gpt weekly":
+            return "3P 1w"
+        default:
+            return trimmed
+        }
+    }
+
+    /// Compact countdown matching `3h 42m` / `5d 06h` / `42m` for tight tabular meter rows.
+    public static func formatCompactDuration(iso: String?, now: Date = Date()) -> String {
+        guard let target = parseIsoDate(iso) else { return "--" }
+        let seconds = Int(target.timeIntervalSince(now))
+        if seconds <= 0 {
+            return "now"
+        }
+        if seconds < 3600 {
+            let minutes = max(1, seconds / 60)
+            return "\(minutes)m"
+        }
+        if seconds < 86_400 {
+            let hours = seconds / 3600
+            let minutes = (seconds % 3600) / 60
+            return String(format: "%dh %02dm", hours, minutes)
+        }
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3600
+        return String(format: "%dd %02dh", days, hours)
+    }
+
+    /// Evaluates an individual window's bar health against an account's reserve floor.
+    public static func windowHealth(
+        remainingPercent: Double,
+        floorPercent: UInt8
+    ) -> ReserveHealth {
+        if floorPercent == 0 {
+            return .healthy
+        }
+        let floor = Double(floorPercent)
+        if remainingPercent <= floor {
+            return .breached
+        }
+        if remainingPercent <= floor + 10.0 {
+            return .approaching
+        }
+        return .healthy
+    }
+
+    /// Orders quota windows deterministically by group with `5h` always before `1w`/`1m`.
+    public static func orderedWindows(from windows: [QuotaWindow]) -> [QuotaWindow] {
+        var result: [QuotaWindow] = []
+        for row in alignedQuotaRows(from: windows) {
+            if let shortWin = row.fiveHour {
+                result.append(shortWin)
+            }
+            if let longWin = row.weekly {
+                result.append(longWin)
+            }
+        }
+        return result
+    }
+
     /// Pairs quota windows into consistent `[5-hour | Weekly/Monthly]` rows so short-term
     /// and weekly limits always sit in the exact same horizontal column across all providers.
     public static func alignedQuotaRows(from windows: [QuotaWindow]) -> [AlignedQuotaRow] {

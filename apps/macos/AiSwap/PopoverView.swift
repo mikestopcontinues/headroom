@@ -80,18 +80,36 @@ struct PopoverView: View {
                 }
             }
 
-            Divider()
-            footerBar
+            if let warningText = activeWarningMessage {
+                Divider()
+                warningFooter(text: warningText, isError: model.lastErrorMessage != nil)
+            }
         }
-        .frame(width: 520)
+        .frame(width: 380)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             model.reloadDashboard()
+            model.markMessagesSeen()
+        }
+        .onChange(of: activeWarningMessage) { _, newVal in
+            if newVal != nil {
+                model.markMessagesSeen()
+            }
         }
     }
 
+    private var activeWarningMessage: String? {
+        if let err = model.lastErrorMessage, !err.isEmpty {
+            return err
+        }
+        if let banner = model.lastBannerMessage, !banner.isEmpty {
+            return banner
+        }
+        return nil
+    }
+
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text("AI Swap")
                 .font(.headline)
 
@@ -119,57 +137,93 @@ struct PopoverView: View {
             }
             .buttonStyle(.borderless)
             .help("Settings")
+
+            Button {
+                NSApplication.shared.terminate(nil)
+            } label: {
+                Image(systemName: "power")
+            }
+            .buttonStyle(.borderless)
+            .help("Quit AI Swap")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 9)
+    }
+
+    private func warningFooter(text: String, isError: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(
+                systemName: isError
+                    ? "exclamationmark.triangle.fill" : "info.circle.fill"
+            )
+            .font(.caption)
+            .foregroundStyle(isError ? .red : .orange)
+
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(isError ? .red : .primary.opacity(0.88))
+                .lineLimit(2)
+
+            Spacer(minLength: 4)
+
+            Button {
+                model.dismissMessages()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+                    .foregroundStyle(.primary.opacity(0.7))
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     private func forceQuitBanner(_ pending: PendingForceQuit) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                "\(pending.appName) did not quit cleanly",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.orange)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(pending.appName) did not quit cleanly")
-                    .font(.subheadline.weight(.semibold))
-                Text(
-                    "Switch to '\(pending.accountLabel)' aborted safely. Close open dialogs or force quit."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text(
+                "Switch to '\(pending.accountLabel)' aborted safely. Close open dialogs or force quit."
+            )
+            .font(.caption)
+            .foregroundStyle(.primary.opacity(0.8))
+
+            HStack {
+                Button("Cancel") {
+                    model.dismissForceQuit()
+                }
+                .controlSize(.small)
+
+                Spacer()
+
+                Button("Force Quit & Retry", role: .destructive) {
+                    Task { await model.confirmForceQuitSwitch() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.small)
             }
-
-            Spacer()
-
-            Button("Cancel") {
-                model.dismissForceQuit()
-            }
-            .controlSize(.small)
-
-            Button("Force Quit & Retry", role: .destructive) {
-                Task { await model.confirmForceQuitSwitch() }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
 
     private func busyRexBanner(_ panes: [RexPaneInfo]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Text("Busy Rex CLI Panes (\(panes.count))")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.8))
 
             ForEach(panes, id: \.blockId) { pane in
                 HStack(spacing: 8) {
                     Text("\(pane.cliName) · \(pane.sessionLabel)")
                         .font(.caption.weight(.medium))
-                    Text(pane.cwd ?? pane.blockLabel)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
                     Button("Restart") {
@@ -188,9 +242,9 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Import existing accounts")
                     .font(.subheadline.weight(.medium))
-                Text("Pull saved Claude, Codex, Antigravity, and Grok Build logins.")
+                Text("Capture saved Claude, Codex, Antigravity & Grok Build logins.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.78))
             }
             Spacer()
             Button("Import") {
@@ -204,71 +258,43 @@ struct PopoverView: View {
     }
 
     private func captureInlineForm(provider: Provider) -> some View {
-        HStack(spacing: 10) {
-            Text(Presentation.providerName(provider))
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Save current \(Presentation.providerName(provider)) login")
                 .font(.subheadline.weight(.semibold))
 
             TextField("Slot name (e.g. Personal, Work)", text: $captureLabel)
                 .textFieldStyle(.roundedBorder)
 
-            Stepper("Min \(captureFloor)%", value: $captureFloor, in: 0...95, step: 5)
-                .font(.caption.monospacedDigit())
-                .controlSize(.small)
-                .fixedSize()
+            HStack {
+                Stepper("Min \(captureFloor)%", value: $captureFloor, in: 0...95, step: 5)
+                    .font(.caption.monospacedDigit())
+                    .controlSize(.small)
 
-            Button("Cancel") {
-                capturingProvider = nil
-            }
-            .controlSize(.small)
+                Spacer()
 
-            Button("Save") {
-                let chosenLabel = captureLabel
-                let chosenFloor = UInt8(captureFloor)
-                capturingProvider = nil
-                Task {
-                    await model.captureCurrent(
-                        provider: provider,
-                        label: chosenLabel,
-                        floorPercent: chosenFloor
-                    )
+                Button("Cancel") {
+                    capturingProvider = nil
                 }
+                .controlSize(.small)
+
+                Button("Save") {
+                    let chosenLabel = captureLabel
+                    let chosenFloor = UInt8(captureFloor)
+                    capturingProvider = nil
+                    Task {
+                        await model.captureCurrent(
+                            provider: provider,
+                            label: chosenLabel,
+                            floorPercent: chosenFloor
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-    }
-
-    private var footerBar: some View {
-        HStack(spacing: 8) {
-            if let error = model.lastErrorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(1)
-            } else if let banner = model.lastBannerMessage {
-                Text(banner)
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.8))
-                    .lineLimit(1)
-            } else {
-                Text("Personal reserves protected")
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.72))
-            }
-
-            Spacer()
-
-            Button("Quit") {
-                NSApplication.shared.terminate(nil)
-            }
-            .buttonStyle(.borderless)
-            .font(.caption)
-            .foregroundStyle(.primary.opacity(0.8))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
     }
 }
 
@@ -281,7 +307,7 @@ private struct ProviderSectionView: View {
     let onCliLogin: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 ProviderIconView(provider: card.provider, size: 15)
 
@@ -309,13 +335,13 @@ private struct ProviderSectionView: View {
                 HStack {
                     Text("No accounts enrolled")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.75))
                     Spacer()
                     Button("Capture Current", action: onBeginCapture)
                         .controlSize(.mini)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 9) {
                     ForEach(card.accounts, id: \.id) { acct in
                         AccountRowView(
                             account: acct,
@@ -337,8 +363,8 @@ private struct AccountRowView: View {
     let onRedeemReset: (String?) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
                 Button {
                     if !account.isActive {
                         onSelect()
@@ -355,18 +381,20 @@ private struct AccountRowView: View {
                         Text(account.label)
                             .font(.callout.weight(account.isActive ? .semibold : .regular))
                             .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
                 if account.reserveFloorPercent > 0 {
-                    Text("Min \(account.reserveFloorPercent)%")
+                    Text("\(account.reserveFloorPercent)% min")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.primary.opacity(0.78))
+                        .fixedSize()
                 }
 
                 if !account.isActive {
@@ -401,65 +429,28 @@ private struct AccountRowView: View {
                     .controlSize(.mini)
                     .fixedSize()
                 }
-
-                Text(Presentation.formatRemainingPercent(account.tightestRemainingPercent))
-                    .font(.callout.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(healthColor(account.reserveHealth))
-                    .frame(minWidth: 58, alignment: .trailing)
             }
 
-            CapacityBar(
-                remainingPercent: account.tightestRemainingPercent,
-                reserveFloorPercent: account.reserveFloorPercent,
-                health: account.reserveHealth
-            )
-
-            if !account.usage.windows.isEmpty {
-                let rows = Presentation.alignedQuotaRows(from: account.usage.windows)
+            let ordered = Presentation.orderedWindows(from: account.usage.windows)
+            if !ordered.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(rows) { row in
-                        HStack(alignment: .firstTextBaseline, spacing: 16) {
-                            quotaCell(row.fiveHour)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            quotaCell(row.weekly)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                    ForEach(ordered, id: \.id) { window in
+                        MeterRowView(
+                            window: window,
+                            reserveFloorPercent: account.reserveFloorPercent
+                        )
                     }
                 }
             } else if let err = account.usage.errorMessage {
                 Text(err)
                     .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.8))
+                    .foregroundStyle(.primary.opacity(0.78))
                     .lineLimit(1)
-            } else if let reset = Presentation.formatResetSummary(iso: account.nextResetAtIso) {
-                Text(reset)
+            } else {
+                Text("No usage data yet")
                     .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.8))
+                    .foregroundStyle(.primary.opacity(0.72))
             }
-        }
-    }
-
-    @ViewBuilder
-    private func quotaCell(_ window: QuotaWindow?) -> some View {
-        if let window {
-            HStack(spacing: 4) {
-                Text(window.label)
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.88))
-                    .lineLimit(1)
-                Text("\(Int(window.remainingPercent.rounded()))%")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
-                if let windowReset = Presentation.formatResetSummary(iso: window.resetsAtIso) {
-                    Text("· \(windowReset)")
-                        .font(.caption)
-                        .foregroundStyle(.primary.opacity(0.75))
-                        .lineLimit(1)
-                }
-            }
-        } else {
-            Color.clear
-                .frame(height: 1)
         }
     }
 
@@ -477,17 +468,54 @@ private struct AccountRowView: View {
         }
         return parts.joined(separator: " ")
     }
+}
 
-    private func healthColor(_ health: ReserveHealth) -> Color {
+private struct MeterRowView: View {
+    let window: QuotaWindow
+    let reserveFloorPercent: UInt8
+
+    var body: some View {
+        let health = Presentation.windowHealth(
+            remainingPercent: window.remainingPercent,
+            floorPercent: reserveFloorPercent
+        )
+        let pct = max(0, min(100, Int(window.remainingPercent.rounded())))
+        let countdown = Presentation.formatCompactDuration(iso: window.resetsAtIso)
+
+        HStack(spacing: 8) {
+            Text(Presentation.shortWindowLabel(for: window))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.primary.opacity(0.88))
+                .frame(width: 44, alignment: .leading)
+                .lineLimit(1)
+
+            CapacityBar(
+                remainingPercent: window.remainingPercent,
+                reserveFloorPercent: reserveFloorPercent,
+                health: health
+            )
+
+            Text("\(pct)%")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(percentColor(health))
+                .frame(width: 34, alignment: .trailing)
+
+            Text(countdown)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.primary.opacity(0.8))
+                .frame(width: 48, alignment: .trailing)
+                .lineLimit(1)
+        }
+    }
+
+    private func percentColor(_ health: ReserveHealth) -> Color {
         switch health {
-        case .healthy:
+        case .healthy, .unknown:
             return .primary
         case .approaching:
             return .orange
         case .breached:
             return .red
-        case .unknown:
-            return .secondary
         }
     }
 }
@@ -505,25 +533,25 @@ private struct CapacityBar: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(.secondary.opacity(0.18))
-                    .frame(height: 4)
+                    .fill(.primary.opacity(0.18))
+                    .frame(height: 5)
 
                 if remainingPercent != nil {
                     Capsule()
                         .fill(barColor)
-                        .frame(width: width * fillFraction, height: 4)
+                        .frame(width: width * fillFraction, height: 5)
                 }
 
                 if reserveFloorPercent > 0 {
                     Rectangle()
-                        .fill(.primary.opacity(0.55))
-                        .frame(width: 1.5, height: 8)
+                        .fill(.primary.opacity(0.75))
+                        .frame(width: 1.5, height: 9)
                         .offset(x: max(0, width * floorFraction - 0.75))
                 }
             }
             .frame(maxHeight: .infinity, alignment: .center)
         }
-        .frame(height: 9)
+        .frame(height: 10)
     }
 
     private var barColor: Color {
