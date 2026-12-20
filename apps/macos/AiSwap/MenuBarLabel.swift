@@ -134,13 +134,7 @@ struct MenuBarLabel: View {
     ) {
         let radius = rect.width / 2
         let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-
-        let isEmpty = remainingPercent.map { $0 <= 0.0 } ?? false
-        if isEmpty {
-            NSColor(calibratedRed: 0.42, green: 0.24, blue: 0.24, alpha: 0.55).setFill()
-        } else {
-            NSColor.labelColor.withAlphaComponent(0.22).setFill()
-        }
+        NSColor.labelColor.withAlphaComponent(0.22).setFill()
         track.fill()
 
         if let remainingPercent {

@@ -397,14 +397,6 @@ private struct AccountRowView: View {
                         .fixedSize()
                 }
 
-                if !account.isActive {
-                    Button("Switch") {
-                        onSelect()
-                    }
-                    .controlSize(.mini)
-                    .disabled(isBusy)
-                }
-
                 if account.usage.availableResetsCount > 0 {
                     Menu {
                         if account.usage.resetCredits.isEmpty {
@@ -422,11 +414,26 @@ private struct AccountRowView: View {
                             }
                         }
                     } label: {
-                        Text("Reset (\(account.usage.availableResetsCount))")
-                            .font(.caption2.weight(.medium).monospacedDigit())
+                        HStack(spacing: 3) {
+                            Text("Reset (\(account.usage.availableResetsCount))")
+                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 7.5, weight: .semibold))
+                                .foregroundStyle(.primary.opacity(0.7))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            .primary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
+                        )
                     }
-                    .menuStyle(.borderedButton)
-                    .controlSize(.mini)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .fixedSize()
                 }
             }
@@ -531,14 +538,9 @@ private struct CapacityBar: View {
             let fillFraction = max(0, min(1, (remainingPercent ?? 0) / 100.0))
             let floorFraction = max(0, min(1, Double(reserveFloorPercent) / 100.0))
 
-            let isEmpty = remainingPercent.map { $0 <= 0.0 } ?? false
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(
-                        isEmpty
-                            ? Color(red: 0.42, green: 0.24, blue: 0.24).opacity(0.55)
-                            : Color.primary.opacity(0.18)
-                    )
+                    .fill(.primary.opacity(0.18))
                     .frame(height: 5)
 
                 if remainingPercent != nil {
