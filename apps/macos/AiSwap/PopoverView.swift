@@ -414,25 +414,12 @@ private struct AccountRowView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text("Reset (\(account.usage.availableResetsCount))")
-                                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 7.5, weight: .semibold))
-                                .foregroundStyle(.primary.opacity(0.7))
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            .primary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
-                        )
+                        Text("Reset (\(account.usage.availableResetsCount))")
+                            .monospacedDigit()
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                     .menuIndicator(.hidden)
                     .fixedSize()
                 }
