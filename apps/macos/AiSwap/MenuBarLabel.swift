@@ -24,19 +24,19 @@ struct MenuBarLabel: View {
         worstHealth: ReserveHealth,
         meters: [PinnedBarMeter]
     ) -> NSImage {
-        let barHeight: CGFloat = 18
+        let barHeight: CGFloat = 22
 
         if meters.isEmpty {
             return renderStarOnly(worstHealth: worstHealth, barHeight: barHeight)
         }
 
-        let iconSize: CGFloat = 13
-        let iconBarGap: CGFloat = 2.5
-        let itemGap: CGFloat = 8
-        let dualBarWidth: CGFloat = 2.5
+        let iconSize: CGFloat = 16.5
+        let iconBarGap: CGFloat = 3
+        let itemGap: CGFloat = 9
+        let dualBarWidth: CGFloat = 3
         let dualBarGap: CGFloat = 1.5
-        let singleBarWidth: CGFloat = 3.5
-        let meterHeight: CGFloat = 13
+        let singleBarWidth: CGFloat = 4
+        let meterHeight: CGFloat = 16
 
         let widths: [CGFloat] = meters.map { meter in
             let hasDual = meter.weeklyRemaining != nil && meter.fiveHourRemaining != nil
@@ -111,13 +111,13 @@ struct MenuBarLabel: View {
     }
 
     private func renderStarOnly(worstHealth: ReserveHealth, barHeight: CGFloat) -> NSImage {
-        let width: CGFloat = 18
+        let width: CGFloat = 21
         let dotColor = healthNSColor(worstHealth)
         let image = NSImage(size: NSSize(width: width, height: barHeight), flipped: false) { _ in
-            let starRect = NSRect(x: 0.5, y: (barHeight - 14) / 2, width: 14, height: 14)
+            let starRect = NSRect(x: 0.5, y: (barHeight - 17) / 2, width: 17, height: 17)
             ProviderIcon.drawPinchedStar(in: starRect, color: .labelColor)
             if let dotColor {
-                let dotRect = NSRect(x: width - 5.5, y: 2, width: 5, height: 5)
+                let dotRect = NSRect(x: width - 6, y: 2.5, width: 5.5, height: 5.5)
                 dotColor.setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
             }
@@ -134,22 +134,37 @@ struct MenuBarLabel: View {
     ) {
         let radius = rect.width / 2
         let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        NSColor.labelColor.withAlphaComponent(0.22).setFill()
-        track.fill()
+
+        let health: ReserveHealth =
+            remainingPercent.map {
+                Presentation.windowHealth(
+                    remainingPercent: max(0, min(100, $0)),
+                    floorPercent: floorPercent
+                )
+            } ?? .unknown
+
+        if health == .breached {
+            // Keep breached / 0% bars unmistakably red even when fill height is 0.
+            NSColor.systemRed.withAlphaComponent(0.38).setFill()
+            track.fill()
+            NSColor.systemRed.withAlphaComponent(0.95).setStroke()
+            track.lineWidth = 0.75
+            track.stroke()
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.22).setFill()
+            track.fill()
+        }
 
         if let remainingPercent {
             let clamped = max(0, min(100, remainingPercent))
-            let health = Presentation.windowHealth(
-                remainingPercent: clamped,
-                floorPercent: floorPercent
-            )
             let fillHeight = rect.height * CGFloat(clamped / 100.0)
-            if fillHeight > 0.5 {
+            let visibleFill = (health == .breached) ? max(2.0, fillHeight) : fillHeight
+            if visibleFill > 0.5 {
                 let fillRect = NSRect(
                     x: rect.minX,
                     y: rect.minY,
                     width: rect.width,
-                    height: fillHeight
+                    height: min(rect.height, visibleFill)
                 )
                 let fillPath = NSBezierPath(
                     roundedRect: fillRect,

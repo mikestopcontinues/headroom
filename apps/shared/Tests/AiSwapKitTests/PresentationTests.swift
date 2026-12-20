@@ -124,4 +124,6 @@ import Testing
     #expect(Presentation.shortWindowLabel(for: win5h) == "5h")
     #expect(Presentation.shortWindowLabel(for: win1w) == "1w")
     #expect(Presentation.orderedWindows(from: [win5h, win1w]).map(\.id) == ["1w", "5h"])
+    #expect(Presentation.windowHealth(remainingPercent: 0, floorPercent: 0) == .breached)
+    #expect(Presentation.windowHealth(remainingPercent: 0, floorPercent: 20) == .breached)
 }

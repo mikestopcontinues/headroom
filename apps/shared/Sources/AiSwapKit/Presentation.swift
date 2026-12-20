@@ -217,6 +217,9 @@ public enum Presentation {
         remainingPercent: Double,
         floorPercent: UInt8
     ) -> ReserveHealth {
+        if remainingPercent <= 0.0 {
+            return .breached
+        }
         if floorPercent == 0 {
             return .healthy
         }
