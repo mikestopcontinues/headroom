@@ -96,14 +96,24 @@ struct PopoverView: View {
 
     private var headerBar: some View {
         HStack(spacing: 10) {
-            ZStack {
-                headerWordmark
-                    .foregroundStyle(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.85))
-                    .offset(x: -1.1)
-                headerWordmark
-                    .foregroundStyle(Color(red: 1.0, green: 0.16, blue: 0.45).opacity(0.80))
-                    .offset(x: 1.1)
-                headerWordmark
+            HStack(spacing: 7) {
+                ZStack {
+                    Image(nsImage: ProviderIcon.pinchedStarImage(size: 15))
+                        .renderingMode(.template)
+                        .foregroundStyle(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.92))
+                        .offset(x: -1.8)
+                    Image(nsImage: ProviderIcon.pinchedStarImage(size: 15))
+                        .renderingMode(.template)
+                        .foregroundStyle(Color(red: 1.0, green: 0.16, blue: 0.45).opacity(0.88))
+                        .offset(x: 1.8)
+                    Image(nsImage: ProviderIcon.pinchedStarImage(size: 15))
+                        .renderingMode(.template)
+                        .foregroundStyle(.white)
+                }
+
+                Text("HEADROOM")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .tracking(1.6)
                     .foregroundStyle(.white)
             }
 
@@ -142,17 +152,6 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-    }
-
-    private var headerWordmark: some View {
-        HStack(spacing: 6) {
-            Image(nsImage: ProviderIcon.pinchedStarImage(size: 13))
-                .renderingMode(.template)
-
-            Text("HEADROOM")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .tracking(1.6)
-        }
     }
 
     private func warningFooter(text: String, isError: Bool) -> some View {
