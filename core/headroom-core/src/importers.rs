@@ -270,7 +270,7 @@ fn import_cswap(
 
         if !creds_imported {
             report.warnings.push(format!(
-                "Imported Claude profile '{}' metadata from cswap; its parked CLI credentials are encrypted by cswap — switch to it once or run `claude auth login` and recapture to store CLI OAuth tokens in AI Swap.",
+                "Imported Claude profile '{}' metadata from cswap; its parked CLI credentials are encrypted by cswap — switch to it once or run `claude auth login` and recapture to store CLI OAuth tokens in Headroom.",
                 acct.email
             ));
         }

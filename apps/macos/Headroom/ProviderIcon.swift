@@ -1,5 +1,5 @@
-import AiSwapCore
 import AppKit
+import HeadroomCore
 import SwiftUI
 
 /// Flat, backdrop-free vector brand marks for each supported AI service so the
@@ -214,6 +214,18 @@ enum ProviderIcon {
             flipped: false
         ) { rect in
             drawMark(for: provider, in: rect.insetBy(dx: 0.5, dy: 0.5), color: .black)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    static func pinchedStarImage(size: CGFloat) -> NSImage {
+        let image = NSImage(
+            size: NSSize(width: size, height: size),
+            flipped: false
+        ) { rect in
+            drawPinchedStar(in: rect.insetBy(dx: 0.5, dy: 0.5), color: .black)
             return true
         }
         image.isTemplate = true

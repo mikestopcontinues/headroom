@@ -1,7 +1,7 @@
-import AiSwapCore
-import AiSwapKit
 import AppKit
 import Foundation
+import HeadroomCore
+import HeadroomKit
 import Observation
 
 @Observable
@@ -17,7 +17,7 @@ public final class AppModel {
 
     public private(set) var isPopoverOpen = false
 
-    let core: AiSwapCoreProtocol?
+    let core: HeadroomCoreProtocol?
     let notifications: NotificationDispatching
     let loginItem: LoginItemControlling
     let terminal: TerminalLaunching
@@ -31,7 +31,7 @@ public final class AppModel {
     var wakeObserver: NSObjectProtocol?
 
     public init(
-        core: AiSwapCoreProtocol?,
+        core: HeadroomCoreProtocol?,
         notifications: NotificationDispatching = UserNotificationDispatcher(),
         loginItem: LoginItemControlling = ServiceManagementLoginItem(),
         terminal: TerminalLaunching = DefaultTerminalLauncher(),
@@ -59,7 +59,7 @@ public final class AppModel {
     public static func makeLive() -> AppModel {
         let dataDir = resolveDataDirectory()
         do {
-            let core = try AiSwapCore.open(dataDir: dataDir)
+            let core = try HeadroomCore.open(dataDir: dataDir)
             return AppModel(core: core)
         } catch {
             let model = AppModel(core: nil, startBackgroundTasks: false)
@@ -69,14 +69,14 @@ public final class AppModel {
     }
 
     public static func resolveDataDirectory() -> String {
-        if let overrideDir = ProcessInfo.processInfo.environment["AI_SWAP_DATA_DIR"],
+        if let overrideDir = ProcessInfo.processInfo.environment["HEADROOM_DATA_DIR"],
             !overrideDir.isEmpty
         {
             return overrideDir
         }
         let folder =
-            (Bundle.main.object(forInfoDictionaryKey: "AiSwapDataFolder") as? String)
-            .flatMap { $0.isEmpty ? nil : $0 } ?? "AI Swap"
+            (Bundle.main.object(forInfoDictionaryKey: "HeadroomDataFolder") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? "Headroom"
         let appSupport = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask

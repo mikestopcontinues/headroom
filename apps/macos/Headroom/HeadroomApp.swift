@@ -6,7 +6,7 @@ enum Navigation {
 }
 
 @main
-struct AiSwapApp: App {
+struct HeadroomApp: App {
     private let model = AppModel.makeLive()
 
     var body: some Scene {
@@ -17,7 +17,7 @@ struct AiSwapApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("AI Swap Settings", id: Navigation.settingsID) {
+        Window("Headroom Settings", id: Navigation.settingsID) {
             SettingsView(model: model)
         }
         .windowResizability(.contentSize)

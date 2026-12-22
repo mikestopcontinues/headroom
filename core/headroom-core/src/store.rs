@@ -25,7 +25,7 @@ use crate::model::{AppSettings, PersistedState, Provider};
 pub const STATE_SCHEMA_VERSION: u32 = 1;
 const KEYCHAIN_STDIN_HEX_LIMIT: usize = 4032;
 
-/// Exclusive cross-process advisory file lock over `<data_dir>/.ai-swap.lock`.
+/// Exclusive cross-process advisory file lock over `<data_dir>/.headroom.lock`.
 pub struct DataDirLock {
     file: File,
 }
@@ -54,13 +54,13 @@ impl StorePaths {
                 .ok_or_else(|| CoreError::Io {
                     message: "HOME environment variable is not set".to_owned(),
                 })?;
-        let data_dir = if let Some(override_dir) = std::env::var_os("AI_SWAP_DATA_DIR") {
+        let data_dir = if let Some(override_dir) = std::env::var_os("HEADROOM_DATA_DIR") {
             PathBuf::from(override_dir)
         } else {
             home_dir
                 .join("Library")
                 .join("Application Support")
-                .join("AI Swap")
+                .join("Headroom")
         };
         Ok(Self { data_dir, home_dir })
     }
@@ -74,7 +74,7 @@ impl StorePaths {
     }
 
     pub fn lock_file(&self) -> PathBuf {
-        self.data_dir.join(".ai-swap.lock")
+        self.data_dir.join(".headroom.lock")
     }
 
     pub fn vault_dir(&self) -> PathBuf {
@@ -247,14 +247,14 @@ pub trait KeychainStore: Send + Sync {
 /// - For external CLI items (e.g. `"Claude Code-credentials"`), uses `/usr/bin/security -i` stdin
 ///   with hex encoding (`-X`) when under 4KB to preserve external CLI ACLs without exposing secrets
 ///   in process `argv`.
-/// - For `ai-swap.vault.*` items and any secret exceeding the stdin line limit, writes directly via
+/// - For `headroom.vault.*` items and any secret exceeding the stdin line limit, writes directly via
 ///   macOS `Security.framework` (`SecItemAdd`/`SecItemUpdate`) so secrets NEVER appear in `argv`.
 #[derive(Debug, Default)]
 pub struct MacOsKeychain;
 
 impl MacOsKeychain {
     fn is_own_vault_service(service: &str) -> bool {
-        service.starts_with("ai-swap.vault.")
+        service.starts_with("headroom.vault.")
     }
 
     fn decode_security_output(raw: &str) -> String {
@@ -441,14 +441,14 @@ impl KeychainStore for MemoryKeychain {
 }
 
 pub fn vault_keychain_service(provider: Provider, slot_id: &str) -> String {
-    format!("ai-swap.vault.{}.{slot_id}", provider.slug())
+    format!("headroom.vault.{}.{slot_id}", provider.slug())
 }
 
 pub fn current_username() -> String {
     std::env::var("USER")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "ai-swap-user".to_owned())
+        .unwrap_or_else(|| "headroom-user".to_owned())
 }
 
 #[cfg(test)]

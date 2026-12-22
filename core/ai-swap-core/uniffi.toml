@@ -1,4 +1,0 @@
-[bindings.swift]
-module_name = "AiSwapCore"
-ffi_module_name = "AiSwapCoreFFI"
-generate_immutable_records = true

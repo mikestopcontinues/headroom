@@ -1,12 +1,12 @@
 [package]
-name = "ai-swap-core"
+name = "headroom-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [lib]
-name = "ai_swap_core"
+name = "headroom_core"
 crate-type = ["lib", "staticlib"]
 
 [lints]

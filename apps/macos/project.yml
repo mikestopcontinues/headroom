@@ -1,7 +1,7 @@
-name: AiSwap
+name: Headroom
 
 options:
-  bundleIdPrefix: dev.aiswap
+  bundleIdPrefix: dev.headroom
   deploymentTarget:
     macOS: "15.0"
 
@@ -16,34 +16,35 @@ settings:
     DEVELOPMENT_TEAM: B3ZYRMP783
 
 packages:
-  AiSwapCore:
+  HeadroomCore:
     path: ../../core/swift
-  AiSwapKit:
+  HeadroomKit:
     path: ../shared
 
 targets:
-  AiSwap:
+  Headroom:
     type: application
     platform: macOS
-    sources: [AiSwap]
+    sources: [Headroom]
     dependencies:
       - target: AppModels
-      - package: AiSwapCore
-      - package: AiSwapKit
+      - package: HeadroomCore
+      - package: HeadroomKit
     entitlements:
-      path: AiSwap/AiSwap.entitlements
+      path: Headroom/Headroom.entitlements
       properties:
         com.apple.security.automation.apple-events: true
     settings:
       base:
-        PRODUCT_MODULE_NAME: AiSwap
-        AI_SWAP_COMMIT: ""
+        PRODUCT_MODULE_NAME: Headroom
+        HEADROOM_COMMIT: ""
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: AiSwap/Info.plist
+        INFOPLIST_FILE: Headroom/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_NSAppleEventsUsageDescription: >-
-          AI Swap opens Terminal to run official CLI login commands when you add
-          a new subscription slot.
+          Headroom opens your terminal to run official CLI login commands when
+          you add a new subscription slot.
         INFOPLIST_KEY_LSApplicationCategoryType:
           public.app-category.developer-tools
         INFOPLIST_KEY_LSUIElement: YES
@@ -51,23 +52,23 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: YES
       configs:
         Debug:
-          PRODUCT_NAME: AI Swap Dev
-          PRODUCT_BUNDLE_IDENTIFIER: dev.aiswap.AiSwap.Development
-          INFOPLIST_KEY_CFBundleDisplayName: AI Swap Dev
-          AI_SWAP_DATA_FOLDER: AI Swap Dev
+          PRODUCT_NAME: Headroom Dev
+          PRODUCT_BUNDLE_IDENTIFIER: dev.headroom.Headroom.Development
+          INFOPLIST_KEY_CFBundleDisplayName: Headroom Dev
+          HEADROOM_DATA_FOLDER: Headroom Dev
         Release:
-          PRODUCT_NAME: AI Swap
-          PRODUCT_BUNDLE_IDENTIFIER: dev.aiswap.AiSwap
-          INFOPLIST_KEY_CFBundleDisplayName: AI Swap
-          AI_SWAP_DATA_FOLDER: AI Swap
+          PRODUCT_NAME: Headroom
+          PRODUCT_BUNDLE_IDENTIFIER: dev.headroom.Headroom
+          INFOPLIST_KEY_CFBundleDisplayName: Headroom
+          HEADROOM_DATA_FOLDER: Headroom
 
   AppModels:
     type: library.static
     platform: macOS
     sources: [AppModels]
     dependencies:
-      - package: AiSwapCore
-      - package: AiSwapKit
+      - package: HeadroomCore
+      - package: HeadroomKit
     settings:
       base:
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
@@ -79,8 +80,8 @@ targets:
     sources: [AppModelsTests]
     dependencies:
       - target: AppModels
-      - package: AiSwapCore
-      - package: AiSwapKit
+      - package: HeadroomCore
+      - package: HeadroomKit
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -88,10 +89,10 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: YES
 
 schemes:
-  AiSwap:
+  Headroom:
     build:
       targets:
-        AiSwap: all
+        Headroom: all
     test:
       targets: [AppModelsTests]
     profile:

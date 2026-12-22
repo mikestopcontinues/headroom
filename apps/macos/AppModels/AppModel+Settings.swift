@@ -1,7 +1,7 @@
-import AiSwapCore
-import AiSwapKit
 import AppKit
 import Foundation
+import HeadroomCore
+import HeadroomKit
 
 extension AppModel {
     public func captureCurrent(provider: Provider, label: String, floorPercent: UInt8) async {

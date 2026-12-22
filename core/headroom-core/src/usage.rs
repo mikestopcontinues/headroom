@@ -62,7 +62,7 @@ impl Default for LiveUsageFetcher {
     fn default() -> Self {
         let client = Client::builder()
             .timeout(HTTP_TIMEOUT)
-            .user_agent("ai-swap/0.1.0")
+            .user_agent("headroom/0.1.0")
             .build()
             .unwrap_or_else(|_| Client::new());
         Self { client }

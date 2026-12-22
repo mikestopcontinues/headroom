@@ -6,20 +6,20 @@
 import PackageDescription
 
 let package = Package(
-    name: "AiSwapCore",
+    name: "HeadroomCore",
     platforms: [.macOS(.v15)],
     products: [
-        .library(name: "AiSwapCore", targets: ["AiSwapCore"])
+        .library(name: "HeadroomCore", targets: ["HeadroomCore"])
     ],
     targets: [
         .binaryTarget(
-            name: "AiSwapCoreFFI",
-            path: "Generated/AiSwapCoreFFI.xcframework"
+            name: "HeadroomCoreFFI",
+            path: "Generated/HeadroomCoreFFI.xcframework"
         ),
         .target(
-            name: "AiSwapCore",
-            dependencies: ["AiSwapCoreFFI"],
-            path: "Generated/Sources/AiSwapCore"
+            name: "HeadroomCore",
+            dependencies: ["HeadroomCoreFFI"],
+            path: "Generated/Sources/HeadroomCore"
         ),
     ]
 )

@@ -1,0 +1,4 @@
+[bindings.swift]
+module_name = "HeadroomCore"
+ffi_module_name = "HeadroomCoreFFI"
+generate_immutable_records = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["ai-swap-core", "ai-swap-cli", "uniffi-bindgen-swift"]
+members = ["headroom-core", "headroom-cli", "uniffi-bindgen-swift"]
 
 [workspace.package]
 version = "0.1.0"

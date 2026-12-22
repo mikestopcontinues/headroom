@@ -1,7 +1,7 @@
-import AiSwapCore
-import AiSwapKit
 import AppKit
 import AppModels
+import HeadroomCore
+import HeadroomKit
 import SwiftUI
 
 struct MenuBarLabel: View {
@@ -17,7 +17,7 @@ struct MenuBarLabel: View {
                 meters: model.pinnedBarMeters
             )
         )
-        .accessibilityLabel("AI Swap")
+        .accessibilityLabel("Headroom")
     }
 
     private func renderMenuBarStrip(

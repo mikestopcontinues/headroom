@@ -1,6 +1,6 @@
-import AiSwapCore
-import AiSwapKit
 import AppModels
+import HeadroomCore
+import HeadroomKit
 import SwiftUI
 
 struct SettingsView: View {

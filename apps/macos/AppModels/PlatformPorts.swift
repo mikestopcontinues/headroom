@@ -1,7 +1,7 @@
-import AiSwapCore
-import AiSwapKit
 import AppKit
 import Foundation
+import HeadroomCore
+import HeadroomKit
 import ServiceManagement
 import UniformTypeIdentifiers
 import UserNotifications
@@ -221,7 +221,7 @@ public struct DefaultTerminalLauncher: TerminalLaunching {
     nonisolated private static func launchInSystemDefaultTerminal(command: String) throws {
         let fm = FileManager.default
         let scriptURL = fm.temporaryDirectory
-            .appendingPathComponent("ai-swap-add-\(UUID().uuidString).command")
+            .appendingPathComponent("headroom-add-\(UUID().uuidString).command")
         let body = """
             #!/bin/zsh -l
             rm -f "\(scriptURL.path)"
@@ -246,7 +246,7 @@ public struct DefaultTerminalLauncher: TerminalLaunching {
             let errText = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw NSError(
-                domain: "dev.aiswap.TerminalLauncher",
+                domain: "dev.headroom.TerminalLauncher",
                 code: Int(openProc.terminationStatus),
                 userInfo: [
                     NSLocalizedDescriptionKey:

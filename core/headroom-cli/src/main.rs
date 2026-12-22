@@ -1,18 +1,18 @@
 use std::process::Command;
 
-use ai_swap_core::handle::AiSwapCore;
-use ai_swap_core::model::{Provider, ReserveHealth};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use headroom_core::handle::HeadroomCore;
+use headroom_core::model::{Provider, ReserveHealth};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ai-swap",
+    name = "headroom",
     version,
-    about = "Switch AI subscriptions, restart apps & idle Rex panes, and guard reserve capacity"
+    about = "Switch AI subscriptions, restart apps & idle Rex panes, and protect personal reserve capacity"
 )]
 struct Cli {
-    /// Override data directory (defaults to ~/Library/Application Support/AI Swap or `AI_SWAP_DATA_DIR`)
+    /// Override data directory (defaults to ~/Library/Application Support/Headroom or `HEADROOM_DATA_DIR`)
     #[arg(long, global = true)]
     data_dir: Option<String>,
 
@@ -129,11 +129,11 @@ fn health_badge(health: ReserveHealth) -> &'static str {
     }
 }
 
-fn open_core(data_dir: Option<String>) -> Result<AiSwapCore> {
+fn open_core(data_dir: Option<String>) -> Result<HeadroomCore> {
     if let Some(dir) = data_dir {
-        Ok(AiSwapCore::open(dir)?)
+        Ok(HeadroomCore::open(dir)?)
     } else {
-        Ok(AiSwapCore::open_default()?)
+        Ok(HeadroomCore::open_default()?)
     }
 }
 
@@ -199,7 +199,7 @@ fn main() -> Result<()> {
             let Some((bin, args)) = parts.split_first() else {
                 bail!("empty login command for {}", prov.display_name());
             };
-            let resolved = ai_swap_core::process::resolve_cli_binary(bin)
+            let resolved = headroom_core::process::resolve_cli_binary(bin)
                 .unwrap_or_else(|| std::path::PathBuf::from(bin));
             println!("Running `{}`...", prep.login_command);
             let status = Command::new(&resolved)
@@ -266,7 +266,7 @@ fn main() -> Result<()> {
                 );
                 for pane in &outcome.busy_rex_panes {
                     println!(
-                        "    - {} / {} ({}) -> ai-swap rex --restart {} {}",
+                        "    - {} / {} ({}) -> headroom rex --restart {} {}",
                         pane.session_label,
                         pane.block_label,
                         pane.cli_name,
@@ -286,7 +286,7 @@ fn main() -> Result<()> {
             let Some((bin, args)) = parts.split_first() else {
                 bail!("empty login command for {}", prov.display_name());
             };
-            let resolved = ai_swap_core::process::resolve_cli_binary(bin)
+            let resolved = headroom_core::process::resolve_cli_binary(bin)
                 .unwrap_or_else(|| std::path::PathBuf::from(bin));
             println!("Running `{cmd_str}`...");
             let status = Command::new(&resolved)
@@ -297,7 +297,7 @@ fn main() -> Result<()> {
                 bail!("`{cmd_str}` exited with status {status}");
             }
             println!(
-                "Login finished. Run `ai-swap capture {} --label <name>` to save this account.",
+                "Login finished. Run `headroom capture {} --label <name>` to save this account.",
                 prov.slug()
             );
         }
@@ -399,7 +399,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn print_dashboard(dash: &ai_swap_core::model::DashboardSnapshot) {
+fn print_dashboard(dash: &headroom_core::model::DashboardSnapshot) {
     for card in &dash.providers {
         let app_tag = if card.gui_app_running {
             "app running"

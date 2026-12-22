@@ -3,26 +3,26 @@
 import PackageDescription
 
 let package = Package(
-    name: "AiSwapKit",
+    name: "HeadroomKit",
     platforms: [.macOS(.v15)],
     products: [
-        .library(name: "AiSwapKit", targets: ["AiSwapKit"])
+        .library(name: "HeadroomKit", targets: ["HeadroomKit"])
     ],
     dependencies: [
         .package(path: "../../core/swift")
     ],
     targets: [
         .target(
-            name: "AiSwapKit",
+            name: "HeadroomKit",
             dependencies: [
-                .product(name: "AiSwapCore", package: "swift")
+                .product(name: "HeadroomCore", package: "swift")
             ]
         ),
         .testTarget(
-            name: "AiSwapKitTests",
+            name: "HeadroomKitTests",
             dependencies: [
-                "AiSwapKit",
-                .product(name: "AiSwapCore", package: "swift"),
+                "HeadroomKit",
+                .product(name: "HeadroomCore", package: "swift"),
             ]
         ),
     ]

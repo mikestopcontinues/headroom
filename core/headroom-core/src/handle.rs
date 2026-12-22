@@ -24,7 +24,7 @@ use crate::store::{KeychainStore, MacOsKeychain, StorePaths};
 use crate::usage::{LiveUsageFetcher, UsageFetcher};
 
 #[derive(uniffi::Object)]
-pub struct AiSwapCore {
+pub struct HeadroomCore {
     paths: StorePaths,
     /// In-process serialization lock paired with cross-process `DataDirLock` on disk.
     tx_lock: Mutex<()>,
@@ -35,7 +35,7 @@ pub struct AiSwapCore {
     usage: Arc<dyn UsageFetcher>,
 }
 
-impl AiSwapCore {
+impl HeadroomCore {
     pub fn with_deps(
         paths: StorePaths,
         keychain: Arc<dyn KeychainStore>,
@@ -67,7 +67,7 @@ impl AiSwapCore {
     }
 
     /// Runs a locked, cross-process-safe state+settings read or mutation, reloading fresh from disk
-    /// every time so `AI Swap.app` and `ai-swap` CLI never overwrite each other's changes.
+    /// every time so `Headroom.app` and `headroom` CLI never overwrite each other's changes.
     fn with_locked_store<T>(
         &self,
         f: impl FnOnce(&mut PersistedState, &mut AppSettings) -> CoreResult<(T, bool, bool)>,
@@ -337,7 +337,7 @@ impl AiSwapCore {
 
 #[allow(clippy::needless_pass_by_value)]
 #[uniffi::export]
-impl AiSwapCore {
+impl HeadroomCore {
     #[uniffi::constructor]
     pub fn open(data_dir: String) -> CoreResult<Self> {
         let home_dir =
@@ -792,18 +792,23 @@ impl AiSwapCore {
             login_command.clone()
         };
 
-        let ai_swap_bin = resolve_cli_binary("ai-swap").map_or_else(
+        let headroom_bin = resolve_cli_binary("headroom").map_or_else(
             || {
-                self.paths
-                    .home_dir
-                    .join(".local/bin/ai-swap")
-                    .display()
-                    .to_string()
+                let bundled = PathBuf::from("/Applications/Headroom.app/Contents/MacOS/headroom");
+                if bundled.is_file() {
+                    bundled.display().to_string()
+                } else {
+                    self.paths
+                        .home_dir
+                        .join(".local/bin/headroom")
+                        .display()
+                        .to_string()
+                }
             },
             |p| p.display().to_string(),
         );
         let slug = provider.slug();
-        let quoted_cli = crate::rex::shell_join(std::slice::from_ref(&ai_swap_bin));
+        let quoted_cli = crate::rex::shell_join(std::slice::from_ref(&headroom_bin));
         let mut finalize_command = format!(
             "{resolved_login} && {quoted_cli} capture {slug} && {quoted_cli} usage --provider {slug} --force",
         );
@@ -1044,7 +1049,7 @@ mod tests {
         });
         let usage = Arc::new(FakeUsage { remaining: 18.0 });
 
-        let core = AiSwapCore::with_deps(
+        let core = HeadroomCore::with_deps(
             paths.clone(),
             kc.clone(),
             proc_ctrl.clone(),
@@ -1060,9 +1065,9 @@ mod tests {
         atomic_write_bytes(&grok_auth, br#"{"xai::2":{"access_token":"tok-b"}}"#, 0o600)?;
         let _acct_b = core.capture_current_account(Provider::GrokBuild, "Project".to_owned(), 0)?;
 
-        // Cross-process visibility test: a second AiSwapCore instance over the same data dir
+        // Cross-process visibility test: a second HeadroomCore instance over the same data dir
         // immediately sees accounts created by the first instance without clobbering.
-        let cli_core = AiSwapCore::with_deps(paths.clone(), kc, proc_ctrl, rex_ctrl, usage)?;
+        let cli_core = HeadroomCore::with_deps(paths.clone(), kc, proc_ctrl, rex_ctrl, usage)?;
         let cli_dash = cli_core.dashboard()?;
         let grok_card = cli_dash
             .providers

@@ -1,6 +1,6 @@
-import AiSwapCore
-import AiSwapKit
 import Foundation
+import HeadroomCore
+import HeadroomKit
 import Testing
 
 @Test func pinnedMeterFormatsGlyphAndClampedPercent() {

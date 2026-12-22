@@ -33,7 +33,7 @@ step "macOS app: generate project"
 xcodegen generate --spec apps/macos/project.yml --quiet
 
 step "macOS app: build and test"
-xcodebuild -project apps/macos/AiSwap.xcodeproj -scheme AiSwap \
+xcodebuild -project apps/macos/Headroom.xcodeproj -scheme Headroom \
     -destination platform=macOS -derivedDataPath build -quiet \
     SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
     build test

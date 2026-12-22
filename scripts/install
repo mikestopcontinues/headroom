@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Builds Release of AI Swap.app and the ai-swap CLI, verifies codesign,
-# atomically swaps /Applications/AI Swap.app (quitting any running copy first),
-# installs ~/.local/bin/ai-swap, and relaunches AI Swap.app.
+# Builds Release of Headroom.app and embeds the headroom CLI binary inside
+# Headroom.app/Contents/MacOS/headroom, signs and verifies the self-contained
+# bundle, atomically swaps /Applications/Headroom.app, symlinks
+# ~/.local/bin/headroom -> /Applications/Headroom.app/Contents/MacOS/headroom,
+# and relaunches Headroom.app.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 target_dir="${1:-/Applications}"
-app_name="AI Swap.app"
+app_name="Headroom.app"
 dest_app="$target_dir/$app_name"
-bundle_id="dev.aiswap.AiSwap"
+bundle_id="dev.headroom.Headroom"
 
 if [[ "$target_dir" == "/Applications" || "$target_dir" == "$HOME/Applications" ]]; then
     branch="$(git rev-parse --abbrev-ref HEAD)"
@@ -29,16 +31,16 @@ build_num="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
 echo "==> Building Rust core & CLI (Release)"
 scripts/build-core
-MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path core/Cargo.toml --package ai-swap-cli --release --target aarch64-apple-darwin
+MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path core/Cargo.toml --package headroom-cli --release --target aarch64-apple-darwin
 
 echo "==> Generating Xcode project & building Release app"
 xcodegen generate --spec apps/macos/project.yml --quiet
-xcodebuild -project apps/macos/AiSwap.xcodeproj -scheme AiSwap \
+xcodebuild -project apps/macos/Headroom.xcodeproj -scheme Headroom \
     -configuration Release \
     -destination platform=macOS \
     -derivedDataPath build \
     CURRENT_PROJECT_VERSION="$build_num" \
-    AI_SWAP_COMMIT="$commit" \
+    HEADROOM_COMMIT="$commit" \
     -quiet build
 
 built="$root/build/Build/Products/Release/$app_name"
@@ -60,7 +62,22 @@ cleanup() {
 trap cleanup EXIT
 
 cp -R "$built" "$staging"
-codesign --verify --strict "$staging"
+
+# Embed the headroom CLI directly inside the .app bundle and re-sign with the app's identity.
+cp "$root/core/target/aarch64-apple-darwin/release/headroom" "$staging/Contents/MacOS/headroom"
+chmod 755 "$staging/Contents/MacOS/headroom"
+
+sign_identity="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development:/ {print $2; exit}')"
+if [[ -z "$sign_identity" ]]; then
+    echo "No Apple Development signing identity found." >&2
+    exit 1
+fi
+codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
+    "$staging/Contents/MacOS/headroom"
+codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
+    --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
+    "$staging"
+codesign --verify --deep --strict "$staging"
 
 # Unregister build/ copy from LaunchServices so macOS only knows the installed copy.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$built" >/dev/null 2>&1 || true
@@ -96,12 +113,11 @@ fi
 mv "$staging" "$dest_app"
 rm -rf "$previous"
 
-# Install companion CLI binary into ~/.local/bin/ai-swap atomically (avoids vnode codesign SIGKILL)
+# Atomically symlink ~/.local/bin/headroom -> /Applications/Headroom.app/Contents/MacOS/headroom
 mkdir -p "$HOME/.local/bin"
-cli_staging="$HOME/.local/bin/.ai-swap.staging.$$"
-cp "$root/core/target/aarch64-apple-darwin/release/ai-swap" "$cli_staging"
-chmod 755 "$cli_staging"
-mv -f "$cli_staging" "$HOME/.local/bin/ai-swap"
+link_staging="$HOME/.local/bin/.headroom.link.$$"
+ln -s "$dest_app/Contents/MacOS/headroom" "$link_staging"
+mv -f "$link_staging" "$HOME/.local/bin/headroom"
 
-echo "==> Installed $dest_app (commit $commit) and ~/.local/bin/ai-swap"
+echo "==> Installed $dest_app (commit $commit) and ~/.local/bin/headroom -> $dest_app/Contents/MacOS/headroom"
 open "$dest_app"

@@ -12,37 +12,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai-swap-cli"
-version = "0.1.0"
-dependencies = [
- "ai-swap-core",
- "anyhow",
- "clap",
- "serde_json",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "ai-swap-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "fs-err",
- "hex",
- "jiff",
- "reqwest",
- "security-framework",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
- "tracing",
- "unicode-normalization",
- "uniffi",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -542,6 +511,37 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+
+[[package]]
+name = "headroom-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "headroom-core",
+ "serde_json",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "headroom-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "fs-err",
+ "hex",
+ "jiff",
+ "reqwest",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "unicode-normalization",
+ "uniffi",
+]
 
 [[package]]
 name = "heck"

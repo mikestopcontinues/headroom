@@ -1,6 +1,6 @@
-import AiSwapCore
-import AiSwapKit
 import AppModels
+import HeadroomCore
+import HeadroomKit
 import SwiftUI
 
 struct PopoverView: View {
@@ -96,8 +96,15 @@ struct PopoverView: View {
 
     private var headerBar: some View {
         HStack(spacing: 10) {
-            Text("AI Swap")
-                .font(.headline)
+            HStack(spacing: 6) {
+                Image(nsImage: ProviderIcon.pinchedStarImage(size: 13))
+                    .renderingMode(.template)
+                    .foregroundStyle(Color(red: 0.0, green: 0.80, blue: 0.96))
+
+                Text("HEADROOM")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .tracking(1.6)
+            }
 
             Spacer()
 
@@ -130,7 +137,7 @@ struct PopoverView: View {
                 Image(systemName: "power")
             }
             .buttonStyle(.borderless)
-            .help("Quit AI Swap")
+            .help("Quit Headroom")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

@@ -1,9 +1,9 @@
-import AiSwapCore
 import AppModels
 import Foundation
+import HeadroomCore
 import Testing
 
-private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
+private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
     var currentSettings = AppSettings(
         pollIntervalMinutes: 5,
         pinnedProviders: [],
@@ -157,7 +157,7 @@ private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
             parkedAccountLabel: "Personal",
             guiAppWasRunning: true,
             loginCommand: "claude auth login",
-            finalizeCommand: "claude auth login && ai-swap capture claude"
+            finalizeCommand: "claude auth login && headroom capture claude"
         )
     }
     func relaunchProviderApp(provider: Provider) throws {}

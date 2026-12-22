@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Generates optical-size macOS AppIcon assets for Headroom (4B-2 PVM Venetian Spectrum).
+
+Produces three optical-size SVG sources in assets/icon/ and rasterizes all 10 macOS
+AppIcon.appiconset PNG slots so small Finder/Notification icons (16–64px) stay crisp
+and uncluttered while large icons (128–1024px) carry full 1980s CRT detail.
+"""
+
+import json
+import math
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = ROOT / "assets" / "icon"
+XCASSETS = ROOT / "apps" / "macos" / "Headroom" / "Assets.xcassets"
+ICONSET = XCASSETS / "AppIcon.appiconset"
+
+SRC_DIR.mkdir(parents=True, exist_ok=True)
+ICONSET.mkdir(parents=True, exist_ok=True)
+
+
+def squircle_path(cx: float, cy: float, r: float, n: float = 4.6, steps: int = 200) -> str:
+    pts = []
+    for i in range(steps):
+        t = (2.0 * math.pi * i) / steps
+        ct = math.cos(t)
+        st = math.sin(t)
+        x = cx + r * math.copysign(abs(ct) ** (2.0 / n), ct)
+        y = cy + r * math.copysign(abs(st) ** (2.0 / n), st)
+        pts.append(f"{x:.2f} {y:.2f}")
+    return "M " + " L ".join(pts) + " Z"
+
+
+def rect_squircle(cx: float, cy: float, rx: float, ry: float, n: float = 4.1, steps: int = 200) -> str:
+    pts = []
+    for i in range(steps):
+        t = (2.0 * math.pi * i) / steps
+        ct = math.cos(t)
+        st = math.sin(t)
+        x = cx + rx * math.copysign(abs(ct) ** (2.0 / n), ct)
+        y = cy + ry * math.copysign(abs(st) ** (2.0 / n), st)
+        pts.append(f"{x:.2f} {y:.2f}")
+    return "M " + " L ".join(pts) + " Z"
+
+
+def pinched_star(cx: float, cy: float, r: float, pinch: float = 0.145) -> str:
+    p = r * pinch
+    return (
+        f"M {cx:.2f} {cy - r:.2f} "
+        f"C {cx + p:.2f} {cy - p:.2f}, {cx + p:.2f} {cy - p:.2f}, {cx + r:.2f} {cy:.2f} "
+        f"C {cx + p:.2f} {cy + p:.2f}, {cx + p:.2f} {cy + p:.2f}, {cx:.2f} {cy + r:.2f} "
+        f"C {cx - p:.2f} {cy + p:.2f}, {cx - p:.2f} {cy + p:.2f}, {cx - r:.2f} {cy:.2f} "
+        f"C {cx - p:.2f} {cy - p:.2f}, {cx - p:.2f} {cy - p:.2f}, {cx:.2f} {cy - r:.2f} Z"
+    )
+
+
+OUTER_SQ = squircle_path(512, 512, 448, n=4.6)
+OUTER_RIM = squircle_path(512, 512, 438, n=4.6)
+
+# Optical 1: HERO (128px, 256px, 512px, 1024px) — full 4B-2 PVM Venetian Spectrum detail
+HERO_CY = 486
+HERO_TUBE_OUTER = rect_squircle(512, HERO_CY, 382, 354, n=4.1)
+HERO_TUBE_INNER = rect_squircle(512, HERO_CY, 372, 344, n=4.1)
+HERO_GLARE = (
+    "M 164 252 C 276 138, 748 138, 860 252 "
+    "C 738 196, 286 196, 164 252 Z"
+)
+
+HERO_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="oH"><path d="{OUTER_SQ}"/></clipPath>
+    <clipPath id="tH"><path d="{HERO_TUBE_OUTER}"/></clipPath>
+    <clipPath id="glitchH"><rect x="110" y="{HERO_CY - 24}" width="804" height="50"/></clipPath>
+    <clipPath id="nonGlitchH">
+      <rect x="0" y="0" width="1024" height="{HERO_CY - 24}"/>
+      <rect x="0" y="{HERO_CY + 26}" width="1024" height="1024"/>
+    </clipPath>
+    <linearGradient id="bezelH" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#929BAD"/>
+      <stop offset="18%" stop-color="#6F788B"/>
+      <stop offset="72%" stop-color="#4A5161"/>
+      <stop offset="100%" stop-color="#323845"/>
+    </linearGradient>
+    <linearGradient id="recessH" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0E1117"/>
+      <stop offset="100%" stop-color="#A4AEBF"/>
+    </linearGradient>
+    <radialGradient id="crtBgH" cx="50%" cy="48%" r="60%">
+      <stop offset="0%" stop-color="#111C32"/>
+      <stop offset="100%" stop-color="#03060D"/>
+    </radialGradient>
+    <radialGradient id="starHaloH" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#040812" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#040812" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#040812" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="edgeVigH" cx="50%" cy="50%" r="56%">
+      <stop offset="55%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.68"/>
+    </radialGradient>
+    <pattern id="scanH" width="4" height="10" patternUnits="userSpaceOnUse">
+      <rect width="4" height="4" fill="#000000" fill-opacity="0.27"/>
+    </pattern>
+  </defs>
+  <g clip-path="url(#oH)">
+    <path d="{OUTER_SQ}" fill="url(#bezelH)"/>
+    <path d="{OUTER_RIM}" fill="none" stroke="#FFFFFF" stroke-opacity="0.44" stroke-width="6"/>
+    <path d="{HERO_TUBE_OUTER}" fill="#04060B" stroke="url(#recessH)" stroke-width="16"/>
+    <g clip-path="url(#tH)">
+      <rect x="115" y="115" width="794" height="740" fill="url(#crtBgH)"/>
+      <g transform="rotate(-6 512 {HERO_CY})" opacity="0.95">
+        <rect x="70" y="178" width="884" height="46" fill="#FFB800" opacity="0.92"/>
+        <rect x="70" y="274" width="884" height="54" fill="#00E5FF" opacity="0.96"/>
+        <rect x="70" y="380" width="884" height="60" fill="#22C55E" opacity="0.96"/>
+        <rect x="70" y="492" width="884" height="60" fill="#FF2A85" opacity="0.96"/>
+        <rect x="70" y="604" width="884" height="54" fill="#2563EB" opacity="0.96"/>
+        <rect x="70" y="706" width="884" height="44" fill="#00B8FF" opacity="0.80"/>
+      </g>
+      <rect x="115" y="115" width="794" height="740" fill="url(#edgeVigH)"/>
+      <circle cx="512" cy="{HERO_CY}" r="310" fill="url(#starHaloH)"/>
+      <g clip-path="url(#nonGlitchH)">
+        <path d="{pinched_star(500, HERO_CY, 258)}" fill="#00F0FF" opacity="0.88"/>
+        <path d="{pinched_star(524, HERO_CY, 258)}" fill="#FF2A85" opacity="0.85"/>
+        <path d="{pinched_star(512, HERO_CY, 258)}" fill="#FFFFFF"/>
+      </g>
+      <g clip-path="url(#glitchH)" transform="translate(22, 0)">
+        <path d="{pinched_star(500, HERO_CY, 258)}" fill="#00F0FF" opacity="0.95"/>
+        <path d="{pinched_star(524, HERO_CY, 258)}" fill="#FF2A85" opacity="0.90"/>
+        <path d="{pinched_star(512, HERO_CY, 258)}" fill="#FFFFFF"/>
+      </g>
+      <rect x="115" y="115" width="794" height="740" fill="url(#scanH)"/>
+      <path d="{HERO_GLARE}" fill="#FFFFFF" opacity="0.14"/>
+      <path d="{HERO_TUBE_INNER}" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4.5"/>
+    </g>
+    <g fill="#1B202A">
+      <rect x="218" y="889" width="34" height="10" rx="5"/>
+      <rect x="266" y="889" width="34" height="10" rx="5"/>
+      <rect x="314" y="889" width="34" height="10" rx="5"/>
+    </g>
+    <circle cx="744" cy="894" r="16" fill="#1A1F28"/>
+    <circle cx="744" cy="894" r="12" fill="#22C55E" opacity="0.34"/>
+    <circle cx="744" cy="894" r="8" fill="#4ADE80"/>
+  </g>
+</svg>"""
+
+# Optical 2: MEDIUM (32px, 64px) — drops scanlines & glitch notch, bold 4-band tilted spectrum,
+# slightly bolder bezel + enlarged crisp star for zero aliasing mud at Finder/Notification sizes.
+MED_CY = 486
+MED_TUBE = rect_squircle(512, MED_CY, 368, 344, n=4.1)
+
+MEDIUM_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="oM"><path d="{OUTER_SQ}"/></clipPath>
+    <clipPath id="tM"><path d="{MED_TUBE}"/></clipPath>
+    <linearGradient id="bezelM" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9CA6BA"/>
+      <stop offset="22%" stop-color="#768094"/>
+      <stop offset="76%" stop-color="#4E5668"/>
+      <stop offset="100%" stop-color="#363D4C"/>
+    </linearGradient>
+    <radialGradient id="crtBgM" cx="50%" cy="48%" r="60%">
+      <stop offset="0%" stop-color="#101B30"/>
+      <stop offset="100%" stop-color="#03060D"/>
+    </radialGradient>
+    <radialGradient id="starHaloM" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#040812" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#040812" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#040812" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#oM)">
+    <path d="{OUTER_SQ}" fill="url(#bezelM)"/>
+    <path d="{OUTER_RIM}" fill="none" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="10"/>
+    <path d="{MED_TUBE}" fill="#04060B" stroke="#141923" stroke-width="20"/>
+    <g clip-path="url(#tM)">
+      <rect x="115" y="115" width="794" height="740" fill="url(#crtBgM)"/>
+      <!-- 4 bold tilted spectrum bands (crisp separation at 32–64px, zero scanline mud) -->
+      <g transform="rotate(-6 512 {MED_CY})">
+        <rect x="70" y="206" width="884" height="82" fill="#FFB800"/>
+        <rect x="70" y="346" width="884" height="92" fill="#00E5FF"/>
+        <rect x="70" y="498" width="884" height="92" fill="#FF2A85"/>
+        <rect x="70" y="650" width="884" height="82" fill="#2563EB"/>
+      </g>
+      <circle cx="512" cy="{MED_CY}" r="330" fill="url(#starHaloM)"/>
+      <path d="{pinched_star(496, MED_CY, 286, 0.16)}" fill="#00F0FF" opacity="0.85"/>
+      <path d="{pinched_star(528, MED_CY, 286, 0.16)}" fill="#FF2A85" opacity="0.82"/>
+      <path d="{pinched_star(512, MED_CY, 286, 0.16)}" fill="#FFFFFF"/>
+    </g>
+    <!-- Clean bold green LED (no sub-pixel vents) -->
+    <circle cx="740" cy="892" r="22" fill="#181D26"/>
+    <circle cx="740" cy="892" r="14" fill="#4ADE80"/>
+  </g>
+</svg>"""
+
+# Optical 3: MICRO (16px, 32px@1x) — ultra-crisp iconic silhouette: bright platinum squircle frame,
+# 3 bold high-contrast tilted spectrum bands (no scanlines, no RGB blur), bold pure-white star.
+MICRO_TUBE = squircle_path(512, 512, 358, n=4.1)
+
+MICRO_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="oS"><path d="{OUTER_SQ}"/></clipPath>
+    <clipPath id="tS"><path d="{MICRO_TUBE}"/></clipPath>
+    <linearGradient id="bezelS" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#A6B0C4"/>
+      <stop offset="50%" stop-color="#768094"/>
+      <stop offset="100%" stop-color="#485062"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#oS)">
+    <path d="{OUTER_SQ}" fill="url(#bezelS)"/>
+    <path d="{MICRO_TUBE}" fill="#050914" stroke="#151B26" stroke-width="24"/>
+    <g clip-path="url(#tS)">
+      <rect x="120" y="120" width="784" height="784" fill="#060B18"/>
+      <!-- 3 bold high-contrast tilted spectrum bands for crisp 16px readability -->
+      <g transform="rotate(-6 512 512)">
+        <rect x="60" y="218" width="904" height="122" fill="#FFB800"/>
+        <rect x="60" y="450" width="904" height="132" fill="#00E5FF"/>
+        <rect x="60" y="690" width="904" height="126" fill="#FF2A85"/>
+      </g>
+      <circle cx="512" cy="512" r="290" fill="#040814" opacity="0.56"/>
+      <path d="{pinched_star(512, 512, 316, 0.18)}" fill="#FFFFFF"/>
+    </g>
+  </g>
+</svg>"""
+
+(SRC_DIR / "headroom-hero.svg").write_text(HERO_SVG)
+(SRC_DIR / "headroom-medium.svg").write_text(MEDIUM_SVG)
+(SRC_DIR / "headroom-micro.svg").write_text(MICRO_SVG)
+
+# Map each macOS AppIcon slot to its tuned optical source SVG
+SLOTS = [
+    ("16x16", "1x", 16, "headroom-micro.svg", "icon_16x16.png"),
+    ("16x16", "2x", 32, "headroom-medium.svg", "icon_16x16@2x.png"),
+    ("32x32", "1x", 32, "headroom-medium.svg", "icon_32x32.png"),
+    ("32x32", "2x", 64, "headroom-medium.svg", "icon_32x32@2x.png"),
+    ("128x128", "1x", 128, "headroom-hero.svg", "icon_128x128.png"),
+    ("128x128", "2x", 256, "headroom-hero.svg", "icon_128x128@2x.png"),
+    ("256x256", "1x", 256, "headroom-hero.svg", "icon_256x256.png"),
+    ("256x256", "2x", 512, "headroom-hero.svg", "icon_256x256@2x.png"),
+    ("512x512", "1x", 512, "headroom-hero.svg", "icon_512x512.png"),
+    ("512x512", "2x", 1024, "headroom-hero.svg", "icon_512x512@2x.png"),
+]
+
+images_json = []
+for size_label, scale, px, src_name, filename in SLOTS:
+    out_png = ICONSET / filename
+    subprocess.run(
+        ["rsvg-convert", "-w", str(px), "-h", str(px), str(SRC_DIR / src_name), "-o", str(out_png)],
+        check=True,
+    )
+    images_json.append(
+        {
+            "filename": filename,
+            "idiom": "mac",
+            "scale": scale,
+            "size": size_label,
+        }
+    )
+
+(XCASSETS / "Contents.json").write_text(
+    json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n"
+)
+(ICONSET / "Contents.json").write_text(
+    json.dumps({"images": images_json, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n"
+)
+print(f"Built {len(SLOTS)} optical-size icons into {ICONSET}")
