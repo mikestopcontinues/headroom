@@ -41,7 +41,7 @@ pub trait UsageFetcher: Send + Sync {
         keychain: &dyn KeychainStore,
         account: &AccountRecord,
         force: bool,
-        min_ttl_minutes: u32,
+        max_age_seconds: u32,
     ) -> UsageSnapshot;
 
     fn redeem_reset(
@@ -78,7 +78,7 @@ impl LiveUsageFetcher {
             .is_some_and(|until| now < until)
     }
 
-    fn is_fresh(snapshot: &UsageSnapshot, now: Timestamp, min_ttl_minutes: u32) -> bool {
+    fn is_fresh(snapshot: &UsageSnapshot, now: Timestamp, max_age_seconds: u32) -> bool {
         if snapshot.status != UsageStatus::Ok {
             return false;
         }
@@ -90,7 +90,7 @@ impl LiveUsageFetcher {
             return false;
         };
         let elapsed_secs = now.as_second().saturating_sub(fetched.as_second());
-        elapsed_secs < i64::from(min_ttl_minutes) * 60
+        elapsed_secs < i64::from(max_age_seconds)
     }
 
     fn preserve_with_error(
@@ -542,14 +542,14 @@ impl UsageFetcher for LiveUsageFetcher {
         keychain: &dyn KeychainStore,
         account: &AccountRecord,
         force: bool,
-        min_ttl_minutes: u32,
+        max_age_seconds: u32,
     ) -> UsageSnapshot {
         let now = Timestamp::now();
         if !force {
             if Self::is_in_backoff(&account.usage, now) {
                 return account.usage.clone();
             }
-            if Self::is_fresh(&account.usage, now, min_ttl_minutes) {
+            if Self::is_fresh(&account.usage, now, max_age_seconds) {
                 return account.usage.clone();
             }
         }

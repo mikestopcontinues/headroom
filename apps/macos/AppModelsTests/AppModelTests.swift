@@ -66,6 +66,13 @@ private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
         try dashboard()
     }
 
+    func refreshUsageIfStale(
+        providerFilter: Provider?,
+        maxAgeSeconds: UInt32
+    ) throws -> DashboardSnapshot {
+        try dashboard()
+    }
+
     func captureCurrentAccount(
         provider: Provider,
         label: String,

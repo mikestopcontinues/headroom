@@ -7,23 +7,8 @@ struct SettingsView: View {
     let model: AppModel
 
     var body: some View {
-        TabView {
-            generalTab
-                .tabItem { Label("General", systemImage: "gearshape") }
-
-            accountsTab
-                .tabItem { Label("Accounts & Reserves", systemImage: "shield.lefthalf.filled") }
-
-            importTab
-                .tabItem { Label("Import", systemImage: "square.and.arrow.down") }
-        }
-        .padding(16)
-        .frame(minWidth: 500, minHeight: 380)
-    }
-
-    private var generalTab: some View {
         Form {
-            Section("System") {
+            Section("General") {
                 Toggle(
                     "Launch AI Swap at Login",
                     isOn: Binding(
@@ -41,7 +26,7 @@ struct SettingsView: View {
                 )
 
                 Picker(
-                    "Usage refresh interval",
+                    "Background refresh",
                     selection: Binding(
                         get: { model.snapshot.settings.pollIntervalMinutes },
                         set: { model.setPollInterval($0) }
@@ -54,7 +39,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Pinned Menu Bar Meters") {
+            Section("Menu Bar Meters") {
                 ForEach(model.snapshot.providers, id: \.provider) { card in
                     let pinned = model.snapshot.settings.pinnedProviders.contains(card.provider)
                     Toggle(
@@ -64,174 +49,88 @@ struct SettingsView: View {
                         )
                     ) {
                         HStack(spacing: 7) {
-                            ProviderIconView(provider: card.provider, size: 16)
+                            ProviderIconView(provider: card.provider, size: 15)
                             Text(Presentation.providerName(card.provider))
+                        }
+                    }
+                }
+            }
+
+            Section("Accounts & Reserves") {
+                let enrolledCards = model.snapshot.providers.filter { !$0.accounts.isEmpty }
+                if enrolledCards.isEmpty {
+                    Text("No accounts enrolled yet. Click + in the menu bar to add one.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(enrolledCards, id: \.provider) { card in
+                        ForEach(card.accounts, id: \.id) { acct in
+                            AccountReserveRow(account: acct, model: model)
                         }
                     }
                 }
             }
         }
         .formStyle(.grouped)
-    }
-
-    private var accountsTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(model.snapshot.providers, id: \.provider) { card in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 7) {
-                            ProviderIconView(provider: card.provider, size: 18)
-                            Text(Presentation.providerName(card.provider))
-                                .font(.headline)
-                        }
-
-                        if card.accounts.isEmpty {
-                            Text("No enrolled accounts.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(card.accounts, id: \.id) { acct in
-                                AccountSettingsRow(account: acct, model: model)
-                            }
-                        }
-                    }
-                    .padding(12)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
-                }
-            }
-            .padding(4)
+        .frame(width: 460, height: 500)
+        .onAppear {
+            model.reloadDashboard()
         }
-    }
-
-    private var importTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Import from existing switchers")
-                .font(.headline)
-
-            Text(
-                "Imports saved accounts non-destructively from ~/.claude-swap-backup (cswap), "
-                    + "~/.local/state/cdswap/logins (cdswap), and ~/.codex/accounts (codex-auth), "
-                    + "and captures your active Antigravity and Grok Build logins if not yet enrolled."
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-
-            Button("Run Importer Now") {
-                Task { await model.importExisting() }
-            }
-            .buttonStyle(.borderedProminent)
-
-            if let report = model.lastImportReport {
-                GroupBox("Last Import Result") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Claude CLI imported: \(report.claudeCliImported)")
-                        Text("Claude Desktop imported: \(report.claudeDesktopImported)")
-                        Text("Codex imported: \(report.codexImported)")
-                        Text("Antigravity imported: \(report.antigravityImported)")
-                        Text("Grok Build imported: \(report.grokBuildImported)")
-                        Text("Skipped existing: \(report.skippedExisting)")
-                        ForEach(report.warnings, id: \.self) { warning in
-                            Text("• \(warning)")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(4)
-                }
-            }
-
-            Spacer()
-        }
-        .padding(8)
     }
 }
 
-private struct AccountSettingsRow: View {
+private struct AccountReserveRow: View {
     let account: AccountView
     let model: AppModel
-    @State private var floor: Int
-    @State private var manualResetText: String
+    @State private var floor: UInt8
+
+    private static let floorOptions: [UInt8] = Array(stride(from: UInt8(0), through: 95, by: 5))
 
     init(account: AccountView, model: AppModel) {
         self.account = account
         self.model = model
-        self._floor = State(initialValue: Int(account.reserveFloorPercent))
-        self._manualResetText = State(initialValue: account.manualResetAtIso ?? "")
+        self._floor = State(initialValue: account.reserveFloorPercent)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(account.label)
-                    .font(.subheadline.weight(.medium))
-                if account.isActive {
-                    Text("Active")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.16), in: Capsule())
+        HStack(spacing: 8) {
+            ProviderIconView(provider: account.provider, size: 14)
+
+            Text(account.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 8)
+
+            Picker("Reserve", selection: $floor) {
+                ForEach(Self.floorOptions, id: \.self) { value in
+                    Text(value == 0 ? "No min" : "\(value)% min").tag(value)
                 }
-                Spacer()
-                Button(role: .destructive) {
-                    model.deleteAccount(provider: account.provider, accountId: account.id)
-                } label: {
-                    Image(systemName: "trash")
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 96)
+            .onChange(of: floor) { _, newValue in
+                if newValue != account.reserveFloorPercent {
+                    model.setReserveFloor(
+                        provider: account.provider,
+                        accountId: account.id,
+                        floorPercent: newValue
+                    )
                 }
-                .buttonStyle(.borderless)
-                .help("Remove slot from vault")
             }
 
-            HStack(spacing: 12) {
-                Text("Reserve floor: \(floor)%")
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 115, alignment: .leading)
-
-                Slider(
-                    value: Binding(
-                        get: { Double(floor) },
-                        set: { newVal in
-                            let snapped = Int((newVal / 5.0).rounded()) * 5
-                            floor = max(0, min(95, snapped))
-                        }
-                    ),
-                    in: 0...95,
-                    step: 5,
-                    onEditingChanged: { editing in
-                        if !editing {
-                            model.setReserveFloor(
-                                provider: account.provider,
-                                accountId: account.id,
-                                floorPercent: UInt8(floor)
-                            )
-                        }
-                    }
-                )
-            }
-
-            HStack(spacing: 8) {
-                Text("Manual reset:")
+            Button(role: .destructive) {
+                model.deleteAccount(provider: account.provider, accountId: account.id)
+            } label: {
+                Image(systemName: "trash")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("YYYY-MM-DD (optional)", text: $manualResetText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                    .onSubmit {
-                        model.setManualResetDate(
-                            provider: account.provider,
-                            accountId: account.id,
-                            dateIso: manualResetText.isEmpty ? nil : manualResetText
-                        )
-                    }
             }
+            .buttonStyle(.borderless)
+            .help("Remove account from vault")
         }
         .onChange(of: account.reserveFloorPercent) { _, newValue in
-            floor = Int(newValue)
+            floor = newValue
         }
-        .onChange(of: account.manualResetAtIso) { _, newValue in
-            manualResetText = newValue ?? ""
-        }
-        .padding(8)
-        .background(.background, in: RoundedRectangle(cornerRadius: 6))
     }
 }

@@ -256,41 +256,14 @@ impl AiSwapCore {
         }
         format!("{base}-{}", Timestamp::now().as_second())
     }
-}
 
-#[allow(clippy::needless_pass_by_value)]
-#[uniffi::export]
-impl AiSwapCore {
-    #[uniffi::constructor]
-    pub fn open(data_dir: String) -> CoreResult<Self> {
-        let home_dir =
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .ok_or_else(|| CoreError::Io {
-                    message: "HOME environment variable is not set".to_owned(),
-                })?;
-        let paths = StorePaths::new(PathBuf::from(data_dir), home_dir);
-        Self::with_deps(
-            paths,
-            Arc::new(MacOsKeychain),
-            Arc::new(MacOsProcessController),
-            Arc::new(CliRexController),
-            Arc::new(LiveUsageFetcher::default()),
-        )
-    }
-
-    pub fn dashboard(&self) -> CoreResult<DashboardSnapshot> {
-        let (state, settings) = self.read_snapshot_inputs()?;
-        Ok(self.build_dashboard_unlocked(&state, settings))
-    }
-
-    pub fn refresh_usage(
+    fn refresh_usage_with_ttl(
         &self,
         provider_filter: Option<Provider>,
         force: bool,
+        max_age_seconds: u32,
     ) -> CoreResult<DashboardSnapshot> {
-        let (state, settings) = self.read_snapshot_inputs()?;
-        let min_ttl = settings.poll_interval_minutes.max(1);
+        let (state, _settings) = self.read_snapshot_inputs()?;
         let targets: Vec<AccountRecord> = state
             .accounts
             .into_iter()
@@ -305,7 +278,7 @@ impl AiSwapCore {
                 self.keychain.as_ref(),
                 acct,
                 force,
-                min_ttl,
+                max_age_seconds,
             );
             fetched.push((acct.id.clone(), snap));
         }
@@ -360,6 +333,51 @@ impl AiSwapCore {
 
         self.push_pending_alerts(new_alerts);
         Ok(self.build_dashboard_unlocked(&updated_state, updated_settings))
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)]
+#[uniffi::export]
+impl AiSwapCore {
+    #[uniffi::constructor]
+    pub fn open(data_dir: String) -> CoreResult<Self> {
+        let home_dir =
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or_else(|| CoreError::Io {
+                    message: "HOME environment variable is not set".to_owned(),
+                })?;
+        let paths = StorePaths::new(PathBuf::from(data_dir), home_dir);
+        Self::with_deps(
+            paths,
+            Arc::new(MacOsKeychain),
+            Arc::new(MacOsProcessController),
+            Arc::new(CliRexController),
+            Arc::new(LiveUsageFetcher::default()),
+        )
+    }
+
+    pub fn dashboard(&self) -> CoreResult<DashboardSnapshot> {
+        let (state, settings) = self.read_snapshot_inputs()?;
+        Ok(self.build_dashboard_unlocked(&state, settings))
+    }
+
+    pub fn refresh_usage(
+        &self,
+        provider_filter: Option<Provider>,
+        force: bool,
+    ) -> CoreResult<DashboardSnapshot> {
+        let (_state, settings) = self.read_snapshot_inputs()?;
+        let max_age_seconds = settings.poll_interval_minutes.max(1).saturating_mul(60);
+        self.refresh_usage_with_ttl(provider_filter, force, max_age_seconds)
+    }
+
+    pub fn refresh_usage_if_stale(
+        &self,
+        provider_filter: Option<Provider>,
+        max_age_seconds: u32,
+    ) -> CoreResult<DashboardSnapshot> {
+        self.refresh_usage_with_ttl(provider_filter, false, max_age_seconds)
     }
 
     pub fn capture_current_account(
@@ -826,9 +844,8 @@ impl AiSwapCore {
             credit_id.as_deref(),
         )?;
 
-        if outcome.code == "reset" {
-            let _ = self.refresh_usage(Some(provider), true);
-        }
+        // Always refresh provider usage & remaining reset counts after a reset attempt.
+        let _ = self.refresh_usage(Some(provider), true);
         Ok(outcome)
     }
 }
@@ -950,7 +967,7 @@ mod tests {
             _keychain: &dyn KeychainStore,
             account: &AccountRecord,
             _force: bool,
-            _min_ttl_minutes: u32,
+            _max_age_seconds: u32,
         ) -> UsageSnapshot {
             UsageSnapshot {
                 status: UsageStatus::Ok,

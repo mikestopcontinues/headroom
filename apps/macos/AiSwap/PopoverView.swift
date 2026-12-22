@@ -23,11 +23,6 @@ struct PopoverView: View {
                     Divider()
                 }
 
-                if !model.hasAnyEnrolledAccounts {
-                    emptyImportBanner
-                    Divider()
-                }
-
                 ForEach(Array(model.snapshot.providers.enumerated()), id: \.element.provider) {
                     index,
                     card in
@@ -77,8 +72,10 @@ struct PopoverView: View {
         .frame(width: 380)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
-            model.reloadDashboard()
-            model.markMessagesSeen()
+            model.popoverDidOpen()
+        }
+        .onDisappear {
+            model.popoverDidClose()
         }
         .onChange(of: activeWarningMessage) { _, newVal in
             if newVal != nil {
@@ -224,26 +221,6 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-    }
-
-    private var emptyImportBanner: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Import existing accounts")
-                    .font(.subheadline.weight(.medium))
-                Text("Capture saved Claude, Codex, Antigravity & Grok Build logins.")
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.78))
-            }
-            Spacer()
-            Button("Import") {
-                Task { await model.importExisting() }
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 }
 

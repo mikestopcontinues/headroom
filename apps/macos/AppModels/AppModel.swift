@@ -15,14 +15,17 @@ public final class AppModel {
     public private(set) var lastImportReport: ImportReport?
     public private(set) var pendingForceQuit: PendingForceQuit?
 
+    public private(set) var isPopoverOpen = false
+
     let core: AiSwapCoreProtocol?
     let notifications: NotificationDispatching
     let loginItem: LoginItemControlling
     let terminal: TerminalLaunching
     var pollTask: Task<Void, Never>?
+    var popoverPollTask: Task<Void, Never>?
     var settingsSaveTask: Task<Void, Never>?
     var messageAutoHideTask: Task<Void, Never>?
-    var pendingRefresh: (provider: Provider?, force: Bool)?
+    var pendingRefresh: (provider: Provider?, force: Bool, maxAgeSeconds: UInt32?)?
     var isSleeping = false
     var sleepObserver: NSObjectProtocol?
     var wakeObserver: NSObjectProtocol?
@@ -158,13 +161,58 @@ public final class AppModel {
         }
     }
 
-    public func refreshUsage(provider: Provider? = nil, force: Bool = true) async {
+    /// Called when the menu bar popover opens: shows cached state immediately, runs a 60s SWR
+    /// refresh right away, and keeps refreshing every 60s while the popover remains open.
+    public func popoverDidOpen() {
+        isPopoverOpen = true
+        reloadDashboard()
+        markMessagesSeen()
+
+        popoverPollTask?.cancel()
+        popoverPollTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshUsage(force: false, maxAgeSeconds: 60)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, self.isPopoverOpen else { break }
+                if !self.isSleeping {
+                    await self.refreshUsage(force: false, maxAgeSeconds: 60)
+                }
+            }
+        }
+    }
+
+    /// Called when the menu bar popover closes: stops the 60s open-view cadence and returns to
+    /// the background interval configured in Settings.
+    public func popoverDidClose() {
+        isPopoverOpen = false
+        popoverPollTask?.cancel()
+        popoverPollTask = nil
+    }
+
+    public func refreshUsage(
+        provider: Provider? = nil,
+        force: Bool = true,
+        maxAgeSeconds: UInt32? = nil
+    ) async {
         guard let core else { return }
         if isRefreshing {
             let mergedForce = force || (pendingRefresh?.force ?? false)
             let mergedProvider: Provider? =
                 (provider == pendingRefresh?.provider) ? provider : nil
-            pendingRefresh = (provider: mergedProvider, force: mergedForce)
+            let mergedMaxAge: UInt32?
+            if mergedForce {
+                mergedMaxAge = nil
+            } else if let requested = maxAgeSeconds, let existing = pendingRefresh?.maxAgeSeconds {
+                mergedMaxAge = min(requested, existing)
+            } else {
+                mergedMaxAge = maxAgeSeconds ?? pendingRefresh?.maxAgeSeconds
+            }
+            pendingRefresh = (
+                provider: mergedProvider,
+                force: mergedForce,
+                maxAgeSeconds: mergedMaxAge
+            )
             return
         }
         isRefreshing = true
@@ -172,7 +220,13 @@ public final class AppModel {
 
         do {
             let updated = try await Task.detached(priority: .utility) {
-                try core.refreshUsage(providerFilter: provider, force: force)
+                if !force, let maxAgeSeconds {
+                    return try core.refreshUsageIfStale(
+                        providerFilter: provider,
+                        maxAgeSeconds: maxAgeSeconds
+                    )
+                }
+                return try core.refreshUsage(providerFilter: provider, force: force)
             }.value
             snapshot = updated
             for alert in updated.pendingAlerts {
@@ -185,7 +239,11 @@ public final class AppModel {
         isRefreshing = false
         if let queued = pendingRefresh {
             pendingRefresh = nil
-            await refreshUsage(provider: queued.provider, force: queued.force)
+            await refreshUsage(
+                provider: queued.provider,
+                force: queued.force,
+                maxAgeSeconds: queued.maxAgeSeconds
+            )
         }
     }
 

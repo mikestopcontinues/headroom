@@ -140,9 +140,7 @@ extension AppModel {
                 "\(Presentation.providerName(provider)) (\(outcome.accountLabel)): \(outcome.message)"
             )
             await reloadDashboardAsync()
-            if outcome.code == "reset" {
-                await refreshUsage(provider: provider, force: true)
-            }
+            await refreshUsage(provider: provider, force: true)
         } catch {
             setError(formatError(error))
         }
