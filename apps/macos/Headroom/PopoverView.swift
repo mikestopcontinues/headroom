@@ -102,6 +102,7 @@ struct PopoverView: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 18, height: 18)
+                    .offset(y: 1)
 
                 Text("HEADROOM")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
