@@ -169,6 +169,21 @@ impl ProviderAdapter for CodexAdapter {
         Ok(())
     }
 
+    fn clear_live_session(
+        &self,
+        paths: &StorePaths,
+        _keychain: &dyn KeychainStore,
+    ) -> CoreResult<()> {
+        remove_path_if_exists(&codex_auth_path(paths))?;
+        let live_desktop = codex_desktop_support_dir(paths);
+        if live_desktop.exists() {
+            for rel in CODEX_DESKTOP_FILES {
+                remove_path_if_exists(&live_desktop.join(rel))?;
+            }
+        }
+        Ok(())
+    }
+
     fn delete_slot(
         &self,
         paths: &StorePaths,

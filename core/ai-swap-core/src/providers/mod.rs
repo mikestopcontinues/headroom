@@ -42,6 +42,14 @@ pub trait ProviderAdapter {
         slot_id: &str,
     ) -> CoreResult<()>;
 
+    /// Clears ONLY the local live credentials/session files without calling any
+    /// server-side logout/revocation endpoint, so the parked copy stays valid.
+    fn clear_live_session(
+        &self,
+        paths: &StorePaths,
+        keychain: &dyn KeychainStore,
+    ) -> CoreResult<()>;
+
     /// Deletes parked secrets and vault blobs for a removed slot.
     fn delete_slot(
         &self,

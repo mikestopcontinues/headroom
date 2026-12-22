@@ -329,6 +329,43 @@ impl ProviderAdapter for ClaudeAdapter {
         Ok(())
     }
 
+    fn clear_live_session(
+        &self,
+        paths: &StorePaths,
+        keychain: &dyn KeychainStore,
+    ) -> CoreResult<()> {
+        let kc_service = claude_keychain_service();
+        let kc_account = current_username();
+        keychain.delete_generic(&kc_service, &kc_account)?;
+        remove_path_if_exists(&claude_credentials_file_path(paths))?;
+
+        let cfg_path = claude_config_path(paths);
+        if cfg_path.exists() {
+            let mut live_cfg = read_json_object(&cfg_path)?;
+            live_cfg.remove("oauthAccount");
+            let bytes = serde_json::to_vec_pretty(&Value::Object(live_cfg))?;
+            atomic_write_bytes(&cfg_path, &bytes, 0o600)?;
+        }
+
+        let support_dir = claude_desktop_support_dir(paths);
+        if support_dir.exists() {
+            let live_cfg_path = support_dir.join("config.json");
+            if live_cfg_path.exists() {
+                let mut live_cfg = read_json_object(&live_cfg_path)?;
+                for key in CLAUDE_DESKTOP_LOGIN_KEYS {
+                    live_cfg.remove(key);
+                }
+                let bytes = serde_json::to_vec_pretty(&Value::Object(live_cfg))?;
+                atomic_write_bytes(&live_cfg_path, &bytes, 0o600)?;
+            }
+            for file in CLAUDE_DESKTOP_LOGIN_FILES {
+                remove_path_if_exists(&support_dir.join(file))?;
+            }
+            remove_path_if_exists(&support_dir.join("IndexedDB"))?;
+        }
+        Ok(())
+    }
+
     fn delete_slot(
         &self,
         paths: &StorePaths,

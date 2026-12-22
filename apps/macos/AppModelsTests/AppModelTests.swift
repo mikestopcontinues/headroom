@@ -137,6 +137,23 @@ private final class FakeCore: AiSwapCoreProtocol, @unchecked Sendable {
         )
     }
     func cliLoginCommand(provider: Provider) -> String { "claude auth login" }
+    func prepareAddAccount(provider: Provider, forceQuitApps: Bool) throws -> AddAccountPrep {
+        lastForceQuitArg = forceQuitApps
+        if failGracefulQuit && !forceQuitApps {
+            throw CoreError.AppQuitTimedOut(
+                appName: "Claude",
+                bundleId: "com.anthropic.claudefordesktop"
+            )
+        }
+        return AddAccountPrep(
+            provider: provider,
+            parkedAccountLabel: "Personal",
+            guiAppWasRunning: true,
+            loginCommand: "claude auth login",
+            finalizeCommand: "claude auth login && ai-swap capture claude"
+        )
+    }
+    func relaunchProviderApp(provider: Provider) throws {}
     func redeemRateLimitReset(
         provider: Provider,
         accountQuery: String,

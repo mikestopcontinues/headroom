@@ -56,6 +56,16 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Park the current account (without revoking), sign into a new account, and auto-capture it
+    Add {
+        provider: ProviderArg,
+        #[arg(short, long, default_value = "")]
+        label: String,
+        #[arg(short, long, default_value_t = 0)]
+        floor: u8,
+        #[arg(long)]
+        force_quit: bool,
+    },
     /// Capture the currently signed-in account for a provider into a named slot
     Capture {
         provider: ProviderArg,
@@ -168,6 +178,48 @@ fn main() -> Result<()> {
                         .as_ref()
                         .map_or_else(String::new, |fb| format!(" -> switch to {fb}"))
                 );
+            }
+        }
+        Commands::Add {
+            provider,
+            label,
+            floor,
+            force_quit,
+        } => {
+            let prov: Provider = provider.into();
+            let prep = core.prepare_add_account(prov, force_quit)?;
+            if let Some(parked) = &prep.parked_account_label {
+                println!(
+                    "Parked {} account '{}' safely (tokens preserved).",
+                    prov.display_name(),
+                    parked
+                );
+            }
+            let parts: Vec<&str> = prep.login_command.split_whitespace().collect();
+            let Some((bin, args)) = parts.split_first() else {
+                bail!("empty login command for {}", prov.display_name());
+            };
+            let resolved = ai_swap_core::process::resolve_cli_binary(bin)
+                .unwrap_or_else(|| std::path::PathBuf::from(bin));
+            println!("Running `{}`...", prep.login_command);
+            let status = Command::new(&resolved)
+                .args(args)
+                .status()
+                .with_context(|| format!("failed to invoke `{bin}`"))?;
+            if !status.success() {
+                bail!("`{}` exited with status {status}", prep.login_command);
+            }
+
+            let view = core.capture_current_account(prov, label, floor)?;
+            println!(
+                "Added {} account '{}' (floor: {}%)",
+                view.provider.display_name(),
+                view.label,
+                view.reserve_floor_percent
+            );
+            let _ = core.refresh_usage(Some(prov), true);
+            if prep.gui_app_was_running {
+                let _ = core.relaunch_provider_app(prov);
             }
         }
         Commands::Capture {

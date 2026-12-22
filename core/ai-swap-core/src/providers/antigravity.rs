@@ -6,12 +6,14 @@
 )]
 
 use std::path::PathBuf;
+use std::process::Command;
 
 use fs_err as fs;
 use serde_json::Value;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::Provider;
+use crate::process::resolve_cli_binary;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
 use crate::store::{
     KeychainStore, StorePaths, copy_file_atomic, remove_path_if_exists, replace_dir_atomic,
@@ -107,6 +109,13 @@ impl ProviderAdapter for AntigravityAdapter {
             }
         }
 
+        if meta.email.is_none()
+            && let Some(email) = query_agy_status_email()
+        {
+            meta.suggested_label = Some(email.clone());
+            meta.email = Some(email);
+        }
+
         if !captured_any {
             return Err(CoreError::NoActiveSession {
                 provider: Provider::Antigravity.display_name().to_owned(),
@@ -166,6 +175,24 @@ impl ProviderAdapter for AntigravityAdapter {
         Ok(())
     }
 
+    fn clear_live_session(
+        &self,
+        paths: &StorePaths,
+        keychain: &dyn KeychainStore,
+    ) -> CoreResult<()> {
+        keychain.delete_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?;
+        let support_dir = antigravity_support_dir(paths);
+        if support_dir.exists() {
+            for file in ANTIGRAVITY_LOGIN_FILES {
+                remove_path_if_exists(&support_dir.join(file))?;
+            }
+            for dir in ANTIGRAVITY_LOGIN_DIRS {
+                remove_path_if_exists(&support_dir.join(dir))?;
+            }
+        }
+        Ok(())
+    }
+
     fn delete_slot(
         &self,
         paths: &StorePaths,
@@ -180,5 +207,25 @@ impl ProviderAdapter for AntigravityAdapter {
 
     fn cli_login_command(&self) -> Vec<&'static str> {
         vec!["agy", "login"]
+    }
+}
+
+fn query_agy_status_email() -> Option<String> {
+    let agy_bin = resolve_cli_binary("agy")?;
+    let output = Command::new(agy_bin)
+        .args(["login", "--status"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Expected format: "Signed in as user@example.com (Google OAuth)."
+    let after = stdout.split("Signed in as ").nth(1)?;
+    let email = after.split_whitespace().next()?.trim();
+    if email.contains('@') {
+        Some(email.to_owned())
+    } else {
+        None
     }
 }

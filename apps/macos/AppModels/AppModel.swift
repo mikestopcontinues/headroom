@@ -31,7 +31,7 @@ public final class AppModel {
         core: AiSwapCoreProtocol?,
         notifications: NotificationDispatching = UserNotificationDispatcher(),
         loginItem: LoginItemControlling = ServiceManagementLoginItem(),
-        terminal: TerminalLaunching = AppleScriptTerminalLauncher(),
+        terminal: TerminalLaunching = DefaultTerminalLauncher(),
         startBackgroundTasks: Bool = true
     ) {
         self.core = core
@@ -233,8 +233,7 @@ public final class AppModel {
             if case .AppQuitTimedOut(let appName, let bundleId) = err {
                 pendingForceQuit = PendingForceQuit(
                     provider: provider,
-                    accountId: accountId,
-                    accountLabel: accountLabel,
+                    action: .switchAccount(accountId: accountId, accountLabel: accountLabel),
                     appName: appName,
                     bundleId: bundleId
                 )
@@ -248,12 +247,25 @@ public final class AppModel {
 
     public func confirmForceQuitSwitch() async {
         guard let pending = pendingForceQuit else { return }
-        await switchAccount(
-            provider: pending.provider,
-            accountId: pending.accountId,
-            accountLabel: pending.accountLabel,
-            forceQuit: true
-        )
+        switch pending.action {
+        case .switchAccount(let accountId, let accountLabel):
+            await switchAccount(
+                provider: pending.provider,
+                accountId: accountId,
+                accountLabel: accountLabel,
+                forceQuit: true
+            )
+        case .addAccount:
+            await addAccount(provider: pending.provider, forceQuit: true)
+        }
+    }
+
+    func setPendingForceQuit(_ pending: PendingForceQuit?) {
+        pendingForceQuit = pending
+    }
+
+    func setSwitching(_ switching: Bool) {
+        isSwitching = switching
     }
 
     public func dismissForceQuit() {

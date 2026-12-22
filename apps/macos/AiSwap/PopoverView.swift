@@ -6,9 +6,6 @@ import SwiftUI
 struct PopoverView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @State private var capturingProvider: Provider?
-    @State private var captureLabel = ""
-    @State private var captureFloor = 20
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,11 +25,6 @@ struct PopoverView: View {
 
                 if !model.hasAnyEnrolledAccounts {
                     emptyImportBanner
-                    Divider()
-                }
-
-                if let capturingProvider {
-                    captureInlineForm(provider: capturingProvider)
                     Divider()
                 }
 
@@ -66,13 +58,10 @@ struct PopoverView: View {
                                 )
                             }
                         },
-                        onBeginCapture: {
-                            captureLabel = ""
-                            captureFloor = card.accounts.isEmpty ? 20 : 0
-                            capturingProvider = card.provider
-                        },
-                        onCliLogin: {
-                            model.openCliLogin(provider: card.provider)
+                        onAddAccount: {
+                            Task {
+                                await model.addAccount(provider: card.provider)
+                            }
                         }
                     )
                     .padding(.horizontal, 14)
@@ -189,7 +178,7 @@ struct PopoverView: View {
             .foregroundStyle(.orange)
 
             Text(
-                "Switch to '\(pending.accountLabel)' aborted safely. Close open dialogs or force quit."
+                "\(pending.actionDescription) aborted safely. Close open dialogs or force quit."
             )
             .font(.caption)
             .foregroundStyle(.primary.opacity(0.8))
@@ -256,46 +245,6 @@ struct PopoverView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
-
-    private func captureInlineForm(provider: Provider) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Save current \(Presentation.providerName(provider)) login")
-                .font(.subheadline.weight(.semibold))
-
-            TextField("Slot name (e.g. Personal, Work)", text: $captureLabel)
-                .textFieldStyle(.roundedBorder)
-
-            HStack {
-                Stepper("Min \(captureFloor)%", value: $captureFloor, in: 0...95, step: 5)
-                    .font(.caption.monospacedDigit())
-                    .controlSize(.small)
-
-                Spacer()
-
-                Button("Cancel") {
-                    capturingProvider = nil
-                }
-                .controlSize(.small)
-
-                Button("Save") {
-                    let chosenLabel = captureLabel
-                    let chosenFloor = UInt8(captureFloor)
-                    capturingProvider = nil
-                    Task {
-                        await model.captureCurrent(
-                            provider: provider,
-                            label: chosenLabel,
-                            floorPercent: chosenFloor
-                        )
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
 }
 
 private struct ProviderSectionView: View {
@@ -303,8 +252,7 @@ private struct ProviderSectionView: View {
     let isBusy: Bool
     let onSwitch: (AccountView) -> Void
     let onRedeemReset: (AccountView, String?) -> Void
-    let onBeginCapture: () -> Void
-    let onCliLogin: () -> Void
+    let onAddAccount: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -316,19 +264,16 @@ private struct ProviderSectionView: View {
 
                 Spacer()
 
-                Menu {
-                    Button("Capture Current Account…", action: onBeginCapture)
-                    Button("Sign In via CLI…", action: onCliLogin)
-                } label: {
+                Button(action: onAddAccount) {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.75))
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .buttonStyle(.borderless)
+                .help("Park current account and sign in to a new one")
+                .disabled(isBusy)
             }
 
             if card.accounts.isEmpty {
@@ -337,8 +282,9 @@ private struct ProviderSectionView: View {
                         .font(.caption)
                         .foregroundStyle(.primary.opacity(0.75))
                     Spacer()
-                    Button("Capture Current", action: onBeginCapture)
+                    Button("Add Account", action: onAddAccount)
                         .controlSize(.mini)
+                        .disabled(isBusy)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 9) {

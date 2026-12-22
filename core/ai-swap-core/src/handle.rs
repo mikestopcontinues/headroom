@@ -6,11 +6,13 @@ use jiff::Timestamp;
 use crate::error::{CoreError, CoreResult};
 use crate::importers::run_all_importers;
 use crate::model::{
-    AccountRecord, AccountView, AppSettings, DashboardSnapshot, ImportReport, PersistedState,
-    Provider, ProviderCard, ReserveAlert, ReserveHealth, ResetOutcome, RexPaneInfo, SwitchOutcome,
-    UsageSnapshot,
+    AccountRecord, AccountView, AddAccountPrep, AppSettings, DashboardSnapshot, ImportReport,
+    PersistedState, Provider, ProviderCard, ReserveAlert, ReserveHealth, ResetOutcome, RexPaneInfo,
+    SwitchOutcome, UsageSnapshot,
 };
-use crate::process::{DEFAULT_QUIT_TIMEOUT, MacOsProcessController, ProcessController};
+use crate::process::{
+    DEFAULT_QUIT_TIMEOUT, MacOsProcessController, ProcessController, resolve_cli_binary,
+};
 use crate::providers::adapter_for;
 use crate::providers::codex::CODEX_DAEMON_PATTERN;
 use crate::reserve::{
@@ -682,6 +684,128 @@ impl AiSwapCore {
 
     pub fn cli_login_command(&self, provider: Provider) -> String {
         adapter_for(provider).cli_login_command().join(" ")
+    }
+
+    /// Always-capture zero-revocation preparation for adding a new account:
+    /// 1. Gracefully quits the provider's running GUI app (aborting on timeout unless `force_quit`).
+    /// 2. Always captures/saves back the currently signed-in account so it is never lost.
+    /// 3. Clears ONLY local live credentials (never calling server-side logout/revocation).
+    /// 4. Returns the login and single-command finalize script to sign in and auto-capture.
+    pub fn prepare_add_account(
+        &self,
+        provider: Provider,
+        force_quit_apps: bool,
+    ) -> CoreResult<AddAccountPrep> {
+        let bundle_id = provider.gui_bundle_id();
+        let app_name = provider.gui_app_name();
+        let was_running =
+            self.process
+                .quit_bundle(bundle_id, app_name, DEFAULT_QUIT_TIMEOUT, force_quit_apps)?;
+
+        if provider == Provider::Codex {
+            let _ = self.process.terminate_matching_daemon(CODEX_DAEMON_PATTERN);
+        }
+
+        let parked_account_label = self.with_locked_store(|state, _settings| {
+            let adapter = adapter_for(provider);
+            let mut parked_label: Option<String> = None;
+
+            if let Some(active_idx) = state
+                .accounts
+                .iter()
+                .position(|a| a.provider == provider && a.is_active)
+            {
+                let active_id = state.accounts[active_idx].id.clone();
+                if adapter
+                    .capture_current(&self.paths, self.keychain.as_ref(), &active_id)
+                    .is_ok()
+                {
+                    parked_label = Some(state.accounts[active_idx].label.clone());
+                }
+            } else {
+                // Capture an un-enrolled live session automatically before clearing it.
+                let seed = format!("{}-parked", provider.slug());
+                let slot_id = Self::make_unique_slot_id(&state.accounts, provider, &seed);
+                if let Ok(meta) =
+                    adapter.capture_current(&self.paths, self.keychain.as_ref(), &slot_id)
+                {
+                    let label = meta
+                        .suggested_label
+                        .clone()
+                        .or_else(|| meta.email.clone())
+                        .unwrap_or_else(|| format!("{} Account", provider.display_name()));
+                    let now = Timestamp::now().to_string();
+                    parked_label = Some(label.clone());
+                    state.accounts.push(AccountRecord {
+                        id: slot_id,
+                        provider,
+                        label,
+                        email: meta.email,
+                        external_account_id: meta.external_account_id,
+                        plan_name: meta.plan_name,
+                        reserve_floor_percent: 0,
+                        manual_reset_at_iso: None,
+                        is_active: false,
+                        captured_at_iso: now,
+                        last_used_at_iso: None,
+                        usage: UsageSnapshot::default(),
+                        last_notified_reset_key: None,
+                        alert_armed: true,
+                    });
+                }
+            }
+
+            for acct in state.accounts.iter_mut().filter(|a| a.provider == provider) {
+                acct.is_active = false;
+            }
+
+            adapter.clear_live_session(&self.paths, self.keychain.as_ref())?;
+            Ok((parked_label, true, false))
+        })?;
+
+        let login_parts = adapter_for(provider).cli_login_command();
+        let login_command = login_parts.join(" ");
+        let resolved_login = if let Some((bin, rest)) = login_parts.split_first() {
+            let full_bin = resolve_cli_binary(bin)
+                .map_or_else(|| (*bin).to_owned(), |p| p.display().to_string());
+            let mut full = vec![full_bin];
+            full.extend(rest.iter().map(|s| (*s).to_owned()));
+            crate::rex::shell_join(&full)
+        } else {
+            login_command.clone()
+        };
+
+        let ai_swap_bin = resolve_cli_binary("ai-swap").map_or_else(
+            || {
+                self.paths
+                    .home_dir
+                    .join(".local/bin/ai-swap")
+                    .display()
+                    .to_string()
+            },
+            |p| p.display().to_string(),
+        );
+        let slug = provider.slug();
+        let quoted_cli = crate::rex::shell_join(std::slice::from_ref(&ai_swap_bin));
+        let mut finalize_command = format!(
+            "{resolved_login} && {quoted_cli} capture {slug} && {quoted_cli} usage --provider {slug} --force",
+        );
+        if was_running {
+            finalize_command.push_str(" && /usr/bin/open -b ");
+            finalize_command.push_str(bundle_id);
+        }
+
+        Ok(AddAccountPrep {
+            provider,
+            parked_account_label,
+            gui_app_was_running: was_running,
+            login_command,
+            finalize_command,
+        })
+    }
+
+    pub fn relaunch_provider_app(&self, provider: Provider) -> CoreResult<()> {
+        self.process.relaunch_bundle(provider.gui_bundle_id())
     }
 
     pub fn redeem_rate_limit_reset(

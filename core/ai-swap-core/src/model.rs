@@ -291,6 +291,15 @@ pub struct RexPaneInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AddAccountPrep {
+    pub provider: Provider,
+    pub parked_account_label: Option<String>,
+    pub gui_app_was_running: bool,
+    pub login_command: String,
+    pub finalize_command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct SwitchOutcome {
     pub provider: Provider,
     pub account_id: String,

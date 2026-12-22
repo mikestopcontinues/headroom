@@ -148,18 +148,71 @@ extension AppModel {
         }
     }
 
+    /// One-click zero-revocation add flow: always saves back the active account, quits the GUI app,
+    /// clears only local live credentials, and runs sign-in + auto-capture in the default terminal.
+    public func addAccount(provider: Provider, forceQuit: Bool = false) async {
+        guard let core, !isSwitching else { return }
+        setSwitching(true)
+        setError(nil)
+        if forceQuit {
+            setPendingForceQuit(nil)
+        }
+        defer { setSwitching(false) }
+
+        do {
+            let prep = try await Task.detached(priority: .userInitiated) {
+                try core.prepareAddAccount(provider: provider, forceQuitApps: forceQuit)
+            }.value
+            setPendingForceQuit(nil)
+            await reloadDashboardAsync()
+
+            let launcher = terminal
+            let title = "Add \(Presentation.providerName(provider))"
+            let command = prep.finalizeCommand
+            try await Task.detached(priority: .userInitiated) {
+                try launcher.runCommand(command, title: title)
+            }.value
+
+            if let parked = prep.parkedAccountLabel {
+                setBanner(
+                    "Parked '\(parked)' safely. Finish \(Presentation.providerName(provider)) sign-in in your terminal."
+                )
+            } else {
+                setBanner(
+                    "Opened terminal to add \(Presentation.providerName(provider)) account; it will auto-capture."
+                )
+            }
+        } catch let err as CoreError {
+            if case .AppQuitTimedOut(let appName, let bundleId) = err {
+                setPendingForceQuit(
+                    PendingForceQuit(
+                        provider: provider,
+                        action: .addAccount,
+                        appName: appName,
+                        bundleId: bundleId
+                    )
+                )
+            } else {
+                setError(formatError(err))
+            }
+        } catch {
+            setError(formatError(error))
+        }
+    }
+
     public func openCliLogin(provider: Provider) {
         guard let core else { return }
         let cmd = core.cliLoginCommand(provider: provider)
         let launcher = terminal
+        let title = "\(Presentation.providerName(provider)) Login"
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try launcher.runCommand(cmd)
+                    try launcher.runCommand(cmd, title: title)
                 }.value
-                setBanner("Opened Terminal for `\(cmd)`. Capture once sign-in completes.")
+                setBanner("Opened terminal for `\(cmd)`.")
             } catch {
-                setError("Could not launch Terminal: \(error.localizedDescription)")
+                setError("Could not open terminal: \(error.localizedDescription)")
             }
         }
     }

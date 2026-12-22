@@ -85,6 +85,15 @@ impl ProviderAdapter for GrokBuildAdapter {
         Ok(())
     }
 
+    fn clear_live_session(
+        &self,
+        paths: &StorePaths,
+        _keychain: &dyn KeychainStore,
+    ) -> CoreResult<()> {
+        remove_path_if_exists(&grok_auth_path(paths))?;
+        Ok(())
+    }
+
     fn delete_slot(
         &self,
         paths: &StorePaths,
