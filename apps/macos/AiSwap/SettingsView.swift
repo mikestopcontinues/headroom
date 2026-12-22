@@ -6,11 +6,16 @@ import SwiftUI
 struct SettingsView: View {
     let model: AppModel
 
+    private static let meterColumns = [
+        GridItem(.flexible(), alignment: .leading),
+        GridItem(.flexible(), alignment: .leading),
+    ]
+
     var body: some View {
         Form {
             Section("General") {
                 Toggle(
-                    "Launch AI Swap at Login",
+                    "Launch at login",
                     isOn: Binding(
                         get: { model.snapshot.settings.launchAtLogin },
                         set: { model.setLaunchAtLogin($0) }
@@ -18,48 +23,63 @@ struct SettingsView: View {
                 )
 
                 Toggle(
-                    "Auto-restart idle Rex CLI panes on switch",
+                    "Restart idle Rex CLI panes on switch",
                     isOn: Binding(
                         get: { model.snapshot.settings.restartIdleRexPanes },
                         set: { model.setRestartIdleRexPanes($0) }
                     )
                 )
 
-                Picker(
-                    "Background refresh",
-                    selection: Binding(
-                        get: { model.snapshot.settings.pollIntervalMinutes },
-                        set: { model.setPollInterval($0) }
-                    )
-                ) {
-                    Text("Every 5 minutes").tag(UInt32(5))
-                    Text("Every 7 minutes").tag(UInt32(7))
-                    Text("Every 10 minutes").tag(UInt32(10))
-                    Text("Every 15 minutes").tag(UInt32(15))
+                LabeledContent {
+                    Picker(
+                        "Background refresh",
+                        selection: Binding(
+                            get: { model.snapshot.settings.pollIntervalMinutes },
+                            set: { model.setPollInterval($0) }
+                        )
+                    ) {
+                        Text("Every 5 min").tag(UInt32(5))
+                        Text("Every 7 min").tag(UInt32(7))
+                        Text("Every 10 min").tag(UInt32(10))
+                        Text("Every 15 min").tag(UInt32(15))
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Background refresh")
+                        Text("Refreshes every 60s while menu is open")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
             Section("Menu Bar Meters") {
-                ForEach(model.snapshot.providers, id: \.provider) { card in
-                    let pinned = model.snapshot.settings.pinnedProviders.contains(card.provider)
-                    Toggle(
-                        isOn: Binding(
-                            get: { pinned },
-                            set: { _ in model.togglePinnedProvider(card.provider) }
-                        )
-                    ) {
-                        HStack(spacing: 7) {
-                            ProviderIconView(provider: card.provider, size: 15)
-                            Text(Presentation.providerName(card.provider))
+                LazyVGrid(columns: Self.meterColumns, alignment: .leading, spacing: 8) {
+                    ForEach(model.snapshot.providers, id: \.provider) { card in
+                        let pinned = model.snapshot.settings.pinnedProviders.contains(card.provider)
+                        Toggle(
+                            isOn: Binding(
+                                get: { pinned },
+                                set: { _ in model.togglePinnedProvider(card.provider) }
+                            )
+                        ) {
+                            HStack(spacing: 6) {
+                                ProviderIconView(provider: card.provider, size: 14)
+                                Text(Presentation.providerName(card.provider))
+                            }
                         }
+                        .toggleStyle(.checkbox)
                     }
                 }
+                .padding(.vertical, 2)
             }
 
             Section("Accounts & Reserves") {
                 let enrolledCards = model.snapshot.providers.filter { !$0.accounts.isEmpty }
                 if enrolledCards.isEmpty {
-                    Text("No accounts enrolled yet. Click + in the menu bar to add one.")
+                    Text("No accounts enrolled. Click + in the menu bar to add one.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -72,7 +92,11 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 500)
+        .scrollDisabled(true)
+        .contentMargins(.horizontal, 10, for: .scrollContent)
+        .contentMargins(.vertical, 6, for: .scrollContent)
+        .frame(width: 420)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             model.reloadDashboard()
         }
@@ -109,7 +133,7 @@ private struct AccountReserveRow: View {
             }
             .labelsHidden()
             .controlSize(.small)
-            .frame(width: 96)
+            .fixedSize()
             .onChange(of: floor) { _, newValue in
                 if newValue != account.reserveFloorPercent {
                     model.setReserveFloor(
@@ -125,6 +149,7 @@ private struct AccountReserveRow: View {
             } label: {
                 Image(systemName: "trash")
                     .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
             .help("Remove account from vault")

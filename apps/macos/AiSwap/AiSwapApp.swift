@@ -20,7 +20,7 @@ struct AiSwapApp: App {
         Window("AI Swap Settings", id: Navigation.settingsID) {
             SettingsView(model: model)
         }
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .commands {
             CommandGroup(replacing: .appSettings) {
