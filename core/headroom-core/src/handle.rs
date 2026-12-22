@@ -794,7 +794,7 @@ impl HeadroomCore {
 
         let headroom_bin = resolve_cli_binary("headroom").map_or_else(
             || {
-                let bundled = PathBuf::from("/Applications/Headroom.app/Contents/MacOS/headroom");
+                let bundled = PathBuf::from("/Applications/Headroom.app/Contents/MacOS/cli");
                 if bundled.is_file() {
                     bundled.display().to_string()
                 } else {

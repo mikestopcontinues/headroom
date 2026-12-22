@@ -16,7 +16,7 @@ Out of scope by design: `Grok Bot`, `Gemini`, `Zed`, and `pi` (personal chat app
 ## Architecture
 
 - **`core/headroom-core`**: `#![forbid(unsafe_code)]` Rust library owning account vault storage, macOS Keychain (`Security.framework`) & targeted Electron session swaps, GUI process lifecycle, Rex terminal pane scripting, usage polling with 429 backoff, banked reset redemption, and reserve-floor evaluation with notification hysteresis, exported over `uniffi` (`0.32.2`).
-- **`core/headroom-cli`**: Thin `headroom` CLI binary (`status`, `usage`, `add`, `capture`, `switch`, `reset`, `reserve`, `rex`, `delete`), bundled inside `/Applications/Headroom.app/Contents/MacOS/headroom` and symlinked from `~/.local/bin/headroom`.
+- **`core/headroom-cli`**: Thin `headroom` CLI binary (`status`, `usage`, `add`, `capture`, `switch`, `reset`, `reserve`, `rex`, `delete`), bundled inside `/Applications/Headroom.app/Contents/MacOS/cli` and symlinked from `~/.local/bin/headroom`.
 - **`core/swift`**: SwiftPM package wrapping the generated `HeadroomCoreFFI.xcframework` and Swift bindings.
 - **`apps/shared`**: Pure Swift `HeadroomKit` formatting, ordering, and presentation helpers (`swift test`).
 - **`apps/macos`**: Native SwiftUI `MenuBarExtra(.window)` app + single-pane Settings window (`Headroom`), unit-tested `AppModels`, optical-size 1980s PVM CRT `AppIcon.appiconset` (`scripts/build-icon`), Apple Development signing, and Debug/Release data isolation.

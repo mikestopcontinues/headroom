@@ -63,9 +63,9 @@ trap cleanup EXIT
 
 cp -R "$built" "$staging"
 
-# Embed the headroom CLI directly inside the .app bundle and re-sign with the app's identity.
-cp "$root/core/target/aarch64-apple-darwin/release/headroom" "$staging/Contents/MacOS/headroom"
-chmod 755 "$staging/Contents/MacOS/headroom"
+# Embed the headroom CLI at Contents/MacOS/cli (avoids case-insensitive APFS collision with Contents/MacOS/Headroom)
+cp "$root/core/target/aarch64-apple-darwin/release/headroom" "$staging/Contents/MacOS/cli"
+chmod 755 "$staging/Contents/MacOS/cli"
 
 sign_identity="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development:/ {print $2; exit}')"
 if [[ -z "$sign_identity" ]]; then
@@ -73,7 +73,7 @@ if [[ -z "$sign_identity" ]]; then
     exit 1
 fi
 codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
-    "$staging/Contents/MacOS/headroom"
+    "$staging/Contents/MacOS/cli"
 codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
     --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
     "$staging"
@@ -113,11 +113,11 @@ fi
 mv "$staging" "$dest_app"
 rm -rf "$previous"
 
-# Atomically symlink ~/.local/bin/headroom -> /Applications/Headroom.app/Contents/MacOS/headroom
+# Atomically symlink ~/.local/bin/headroom -> /Applications/Headroom.app/Contents/MacOS/cli
 mkdir -p "$HOME/.local/bin"
 link_staging="$HOME/.local/bin/.headroom.link.$$"
-ln -s "$dest_app/Contents/MacOS/headroom" "$link_staging"
+ln -s "$dest_app/Contents/MacOS/cli" "$link_staging"
 mv -f "$link_staging" "$HOME/.local/bin/headroom"
 
-echo "==> Installed $dest_app (commit $commit) and ~/.local/bin/headroom -> $dest_app/Contents/MacOS/headroom"
+echo "==> Installed $dest_app (commit $commit) and ~/.local/bin/headroom -> $dest_app/Contents/MacOS/cli"
 open "$dest_app"

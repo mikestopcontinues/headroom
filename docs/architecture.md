@@ -2,7 +2,7 @@
 
 ## Overview
 
-Headroom is a native SwiftUI macOS menu bar utility (`LSUIElement`) backed by a single `#![forbid(unsafe_code)]` Rust core exposed via UniFFI (`0.32.2`), paired with a thin `headroom` CLI binary embedded directly inside `/Applications/Headroom.app/Contents/MacOS/headroom` (symlinked at `~/.local/bin/headroom`).
+Headroom is a native SwiftUI macOS menu bar utility (`LSUIElement`) backed by a single `#![forbid(unsafe_code)]` Rust core exposed via UniFFI (`0.32.2`), paired with a thin `headroom` CLI binary embedded directly inside `/Applications/Headroom.app/Contents/MacOS/cli` (symlinked at `~/.local/bin/headroom`).
 
 ```text
 ┌───────────────────────────────┐     ┌──────────────────────────┐
@@ -46,6 +46,6 @@ Headroom is a native SwiftUI macOS menu bar utility (`LSUIElement`) backed by a 
 
 ## App Bundle, Icon & Isolation
 
-- **Self-contained bundle:** `scripts/install` embeds the signed `headroom` CLI at `/Applications/Headroom.app/Contents/MacOS/headroom`, verifies `codesign --verify --deep --strict`, and atomically symlinks `~/.local/bin/headroom` to it.
+- **Self-contained bundle:** `scripts/install` embeds the signed `headroom` CLI at `/Applications/Headroom.app/Contents/MacOS/cli`, verifies `codesign --verify --deep --strict`, and atomically symlinks `~/.local/bin/headroom` to it.
 - **Optical-size AppIcon (`assets/icon/` + `scripts/build-icon`):** 1980s Sony PVM CRT squircle icon (`4B-2 PVM Venetian Spectrum`) tuned at three optical tiers (`128–1024px` hero, `32–64px` medium without scanlines, `16px` simplified 3-band micro).
 - **Debug / Release isolation:** Both sign with `Apple Development` team `B3ZYRMP783` for stable Keychain ACLs; Debug uses `dev.headroom.Headroom.Development` / `Headroom Dev`, Release uses `dev.headroom.Headroom` / `Headroom`.
