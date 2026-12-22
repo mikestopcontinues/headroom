@@ -162,11 +162,10 @@ impl AiSwapCore {
                 .collect();
 
             accounts.sort_by(|a, b| {
-                b.is_active.cmp(&a.is_active).then_with(|| {
-                    b.tightest_remaining_percent
-                        .unwrap_or(-1.0)
-                        .total_cmp(&a.tightest_remaining_percent.unwrap_or(-1.0))
-                })
+                a.label
+                    .to_ascii_lowercase()
+                    .cmp(&b.label.to_ascii_lowercase())
+                    .then_with(|| a.id.cmp(&b.id))
             });
 
             let active_account_id = accounts.iter().find(|a| a.is_active).map(|a| a.id.clone());
