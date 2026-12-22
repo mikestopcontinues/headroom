@@ -18,7 +18,7 @@ permissions:
 jobs:
   release:
     name: Build, Sign, Notarize & Publish
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       REPO: ${{ github.repository }}
     steps:
