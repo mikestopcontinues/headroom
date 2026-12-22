@@ -118,7 +118,14 @@ public struct DefaultTerminalLauncher: TerminalLaunching {
             }
         }
         let home = fm.homeDirectoryForCurrentUser.path
-        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"] {
+        let extraDirs = [
+            "\(home)/.local/bin",
+            "\(home)/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
+            "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ]
+        for dir in extraDirs {
             let candidate = "\(dir)/\(name)"
             if fm.isExecutableFile(atPath: candidate) {
                 return candidate
@@ -127,19 +134,69 @@ public struct DefaultTerminalLauncher: TerminalLaunching {
         return nil
     }
 
+    nonisolated private static func resolveActiveRexSessionID(rexBin: String) -> String? {
+        // 1. Prefer the connected macOS Rex app's active session list.
+        if let clientData = runCapture(executable: rexBin, arguments: ["client", "ls", "--json"]),
+            let root = try? JSONSerialization.jsonObject(with: clientData) as? [String: Any],
+            let clients = root["clients"] as? [[String: Any]]
+        {
+            for client in clients {
+                let info = client["info"] as? [String: Any]
+                if (info?["kind"] as? String) == "app",
+                    let sessionIDs = client["session_ids"] as? [String],
+                    let first = sessionIDs.first, !first.isEmpty
+                {
+                    return first
+                }
+            }
+        }
+
+        // 2. Fall back to the first session from `rex ls --json`.
+        if let sessionsData = runCapture(executable: rexBin, arguments: ["ls", "--json"]),
+            let root = try? JSONSerialization.jsonObject(with: sessionsData) as? [String: Any],
+            let sessions = root["sessions"] as? [[String: Any]],
+            let first = sessions.first?["session_id"] as? String, !first.isEmpty
+        {
+            return first
+        }
+        return nil
+    }
+
+    nonisolated private static func runCapture(executable: String, arguments: [String]) -> Data? {
+        let proc = Process()
+        let outPipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0 ? data : nil
+        } catch {
+            return nil
+        }
+    }
+
     nonisolated private static func tryLaunchInRex(
         rexBin: String,
         command: String,
         title: String
     ) -> Bool {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: rexBin)
-        proc.arguments = [
-            "run",
+        var args = ["run"]
+        if let sessionID = resolveActiveRexSessionID(rexBin: rexBin) {
+            args.append(contentsOf: ["-s", sessionID])
+        }
+        args.append(contentsOf: [
             "--label", title,
             "--",
             "/bin/zsh", "-lc", command,
-        ]
+        ])
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: rexBin)
+        proc.arguments = args
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         do {

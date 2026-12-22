@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, CoreResult};
 
-pub const DEFAULT_QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_QUIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub trait ProcessController: Send + Sync {
     fn is_bundle_running(&self, bundle_id: &str) -> CoreResult<bool>;
@@ -201,10 +201,12 @@ pub fn resolve_cli_binary(binary: &str) -> Option<PathBuf> {
     let mut extras = vec![
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"),
     ];
     if let Some(h) = home {
         extras.push(h.join(".local/bin"));
         extras.push(h.join(".grok/bin"));
+        extras.push(h.join("Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"));
     }
     for dir in extras {
         let candidate = dir.join(binary);
