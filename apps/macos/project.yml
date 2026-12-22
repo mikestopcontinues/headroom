@@ -5,21 +5,25 @@ options:
   deploymentTarget:
     macOS: "15.0"
 
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+
 settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ARCHS: arm64
-    CODE_SIGN_STYLE: Automatic
-    CODE_SIGN_IDENTITY: "Apple Development"
-    DEVELOPMENT_TEAM: B3ZYRMP783
 
 packages:
   HeadroomCore:
     path: ../../core/swift
   HeadroomKit:
     path: ../shared
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.11.0
 
 targets:
   Headroom:
@@ -30,6 +34,7 @@ targets:
       - target: AppModels
       - package: HeadroomCore
       - package: HeadroomKit
+      - package: Sparkle
     entitlements:
       path: Headroom/Headroom.entitlements
       properties:

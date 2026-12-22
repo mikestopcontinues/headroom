@@ -1,0 +1,152 @@
+---
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Sign, Notarize & Publish
+    runs-on: macos-15
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            ver="${{ inputs.version }}"
+            tag="v${ver}"
+          else
+            tag="${GITHUB_REF_NAME}"
+            ver="${tag#v}"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core -> target
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Import Developer ID certificate (if configured)
+        env:
+          CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          if [[ -z "$CERT_P12" ]]; then
+            echo "No Developer ID certificate secret set; skipping import."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/headroom-signing.keychain-db"
+          keychain_pass="$(openssl rand -hex 24)"
+          security create-keychain -p "$keychain_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pass" "$keychain"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" \
+            -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list \
+            -S apple-tool:,apple: -k "$keychain_pass" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Run full verification suite
+        run: scripts/check
+
+      - name: Build & package Release artifacts
+        env:
+          HEADROOM_SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          scripts/release --version "${{ steps.meta.outputs.version }}"
+
+      - name: Extract changelog notes
+        id: notes
+        run: |
+          ver="${{ steps.meta.outputs.version }}"
+          python3 - "$ver" <<'PY' > "$RUNNER_TEMP/release-notes.md"
+          import re, sys
+          ver = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          pat = rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pat, text, re.M | re.S)
+          if m and m.group(1).strip():
+              print(m.group(1).strip())
+          else:
+              print(f"Release v{ver} of Headroom for macOS (Apple Silicon).")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver="${{ steps.meta.outputs.version }}"
+          files=(
+            "dist/Headroom-${ver}-arm64.dmg"
+            "dist/Headroom-${ver}-arm64.zip"
+            "dist/SHA256SUMS.txt"
+          )
+          if [[ -f "dist/appcast.xml" ]]; then
+            files+=("dist/appcast.xml")
+          fi
+          gh release create "${{ steps.meta.outputs.tag }}" \
+            --title "Headroom ${{ steps.meta.outputs.tag }}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "${files[@]}"
+
+      - name: Update Homebrew tap Cask (if configured)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "No HOMEBREW_TAP_TOKEN secret set; skipping tap update."
+            exit 0
+          fi
+          ver="${{ steps.meta.outputs.version }}"
+          zip_file="dist/Headroom-${ver}-arm64.zip"
+          sha="$(shasum -a 256 "$zip_file" | awk '{print $1}')"
+          tap_url="https://x-access-token:${TAP_TOKEN}@github.com"
+          tap_repo="${tap_url}/mikestopcontinues/homebrew-tap.git"
+          git clone "$tap_repo" "$RUNNER_TEMP/tap"
+          mkdir -p "$RUNNER_TEMP/tap/Casks"
+          sed -e "s/{{VERSION}}/$ver/g" -e "s/{{SHA256}}/$sha/g" \
+            packaging/homebrew/Casks/headroom.rb \
+            > "$RUNNER_TEMP/tap/Casks/headroom.rb"
+          cd "$RUNNER_TEMP/tap"
+          git config user.name "github-actions[bot]"
+          bot_email="41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "$bot_email"
+          git add Casks/headroom.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "headroom $ver"
+            git push origin HEAD
+          fi

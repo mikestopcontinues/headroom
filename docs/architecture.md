@@ -48,4 +48,4 @@ Headroom is a native SwiftUI macOS menu bar utility (`LSUIElement`) backed by a 
 
 - **Self-contained bundle:** `scripts/install` embeds the signed `headroom` CLI at `/Applications/Headroom.app/Contents/MacOS/cli`, verifies `codesign --verify --deep --strict`, and atomically symlinks `~/.local/bin/headroom` to it.
 - **Optical-size AppIcon (`assets/icon/` + `scripts/build-icon`):** 1980s Sony PVM CRT squircle icon (`4B-2 PVM Venetian Spectrum`) tuned at three optical tiers (`128–1024px` hero, `32–64px` medium without scanlines, `16px` simplified 3-band micro).
-- **Debug / Release isolation:** Both sign with `Apple Development` team `B3ZYRMP783` for stable Keychain ACLs; Debug uses `dev.headroom.Headroom.Development` / `Headroom Dev`, Release uses `dev.headroom.Headroom` / `Headroom`.
+- **Debug / Release isolation:** Local signing is configured via gitignored `apps/macos/Local.xcconfig` (defaulting to ad-hoc in `Signing.xcconfig` for contributors); Debug uses `dev.headroom.Headroom.Development` / `Headroom Dev`, Release uses `dev.headroom.Headroom` / `Headroom`.

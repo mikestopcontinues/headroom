@@ -5,6 +5,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: AppModel
+    let updater: UpdaterController
 
     private static let meterColumns = [
         GridItem(.flexible(), alignment: .leading),
@@ -49,6 +50,35 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Background refresh")
                         Text("Refreshes every 60s while menu is open")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if updater.isConfigured {
+                    Toggle(
+                        "Automatically check for updates",
+                        isOn: Binding(
+                            get: { updater.automaticallyChecksForUpdates },
+                            set: { updater.automaticallyChecksForUpdates = $0 }
+                        )
+                    )
+
+                    LabeledContent("Updates") {
+                        HStack(spacing: 8) {
+                            Text(updater.versionDisplayString)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Check Now…") {
+                                updater.checkForUpdates()
+                            }
+                            .controlSize(.small)
+                            .disabled(!updater.canCheckForUpdates)
+                        }
+                    }
+                } else {
+                    LabeledContent("Version") {
+                        Text(updater.versionDisplayString)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

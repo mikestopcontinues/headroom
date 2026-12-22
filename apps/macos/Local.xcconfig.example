@@ -1,0 +1,6 @@
+// Copy to `Local.xcconfig` (gitignored) for stable Keychain ACLs across local rebuilds.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = YOUR_APPLE_TEAM_ID
+// Optional: paste your Sparkle EdDSA public key when testing auto-updates locally.
+// HEADROOM_SPARKLE_PUBLIC_KEY =

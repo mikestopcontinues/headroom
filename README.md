@@ -1,32 +1,83 @@
-# Headroom
+<p align="center">
+  <img src="assets/icon/headroom-hero.svg" width="128" height="128" alt="Headroom app icon" />
+</p>
 
-**Headroom** is a native macOS menu bar utility and companion CLI for switching between AI subscriptions, restarting running GUI apps and idle Rex CLI panes cleanly, monitoring per-plan remaining usage and refresh times, redeeming banked rate-limit resets, and protecting personal subscription capacity with configurable minimum reserve floors.
+<h1 align="center">Headroom</h1>
+
+<p align="center">
+  Native macOS menu bar utility &amp; CLI to switch AI subscriptions, restart running desktop apps and idle Rex panes, redeem banked resets, and protect personal reserve capacity.
+</p>
+
+---
+
+## Features
+
+- **Per-provider account switching** for **Claude**, **Codex**, **Antigravity**, and **Grok Build** — saves refreshed tokens back to the vault before switching, quits and relaunches running desktop apps cleanly (aborting safely on timeout with manual **Force Quit & Retry**), and restarts idle [Rex](https://rex.superlogical.com) CLI panes with session resume while leaving busy panes untouched.
+- **Condensed menu bar meters:** Flat monochrome service icons paired with dual thin vertical bars (**`1w`** left, **`5h`** right) colored green / amber (within 20% of your reserve floor) / red (at or below floor). When unpinned, displays a compact AI pinched star + health dot.
+- **Personal reserve protection:** Configure a minimum `%` floor per account so project work never drains the capacity you keep for personal/mobile use — triggers a single macOS notification per reset window when crossed.
+- **Banked rate-limit resets (`Reset (N)`):** Detects and redeems available banked rate-limit reset credits on Codex, Claude, and Grok Build directly from the popover or CLI.
+- **Zero-revocation enrollment (`+` / `headroom add`):** Parks your active account safely, clears only local credentials without calling server-side logout/revocation, runs the official login flow in your default terminal, and auto-captures the new account.
+- **Private & local-first:** Parked OAuth secrets live in macOS Keychain via `Security.framework`, targeted Electron session files live in a `chmod 700` vault, and no browser cookies are ever read.
 
 ## Supported Providers
 
-| Provider | GUI App | CLI / Daemon | Usage & Resets |
+| Provider | Desktop App | CLI / Daemon | Usage & Resets |
 | :--- | :--- | :--- | :--- |
-| **Claude** | `Claude.app` (`com.anthropic.claudefordesktop`) | `claude` | `api.anthropic.com/api/oauth/usage` + `cedar_ember` / `juniper_tide` resets |
-| **Codex** | `ChatGPT.app` (`com.openai.codex`) | `codex` + `app-server-daemon` | `chatgpt.com/backend-api/wham/usage` + `rate-limit-reset-credits` |
-| **Antigravity** | `Antigravity.app` (`com.google.antigravity`) | `agy` | `agy usage --json` |
-| **Grok Build** | `Grok Build.app` (`com.todesktop.230313mzl4w4u92`) | `grok` | `cli-chat-proxy.grok.com/v1/billing` + auto OIDC refresh + gRPC-Web resets |
+| **Claude** | `Claude.app` | `claude` | OAuth usage endpoint + `cedar_ember` / `juniper_tide` resets |
+| **Codex** | `ChatGPT.app` (`com.openai.codex`) | `codex` + `app-server-daemon` | ChatGPT Codex usage endpoint + `rate-limit-reset-credits` |
+| **Antigravity** | `Antigravity.app` | `agy` | Official `agy usage --json` |
+| **Grok Build** | `Grok Build.app` | `grok` | xAI billing endpoint (auto OIDC refresh) + gRPC-Web resets |
 
-Out of scope by design: `Grok Bot`, `Gemini`, `Zed`, and `pi` (personal chat apps remain pinned to personal plans and are protected by the minimum reserve floor; `pi` manages its own switcher).
+## Installation
+
+### Homebrew (Recommended)
+
+Installs `/Applications/Headroom.app` and links the bundled `headroom` CLI onto your `PATH`:
+
+```bash
+brew install --cask mikestopcontinues/tap/headroom
+```
+
+*(Requires macOS 15 Sequoia or later on Apple Silicon.)*
+
+### Direct Download
+
+Download the latest `Headroom-<version>-arm64.dmg` from [GitHub Releases](https://github.com/mikestopcontinues/headroom/releases/latest) and drag **Headroom** to **Applications**. Official signed releases check for updates automatically via Sparkle.
+
+### Build from Source
+
+Requires macOS 15+ (`arm64`), Xcode 16+, Rust `1.99+`, and `xcodegen` (`brew install xcodegen`):
+
+```bash
+git clone https://github.com/mikestopcontinues/headroom.git
+cd headroom
+scripts/check      # Run Rust + Swift lints, tests, and Debug Xcode build
+scripts/install    # Build Release Headroom.app + embedded CLI symlink (~/.local/bin/headroom)
+```
+
+## CLI Usage
+
+The `headroom` CLI shares the exact same Rust core and file-locked store as the menu bar app:
+
+```bash
+headroom status                                    # Active accounts, usage & busy Rex panes
+headroom usage --force                             # Force-refresh usage across all accounts
+headroom add antigravity                           # Park current account, sign into a new one & auto-capture
+headroom switch claude user@example.com            # Switch account, restart app & idle Rex panes
+headroom reserve codex user@example.com 20         # Set a 20% minimum personal reserve floor
+headroom reset codex user@example.com              # Redeem an available banked rate-limit reset credit
+headroom rex                                       # Inspect active AI CLI panes in Rex
+```
 
 ## Architecture
 
-- **`core/headroom-core`**: `#![forbid(unsafe_code)]` Rust library owning account vault storage, macOS Keychain (`Security.framework`) & targeted Electron session swaps, GUI process lifecycle, Rex terminal pane scripting, usage polling with 429 backoff, banked reset redemption, and reserve-floor evaluation with notification hysteresis, exported over `uniffi` (`0.32.2`).
-- **`core/headroom-cli`**: Thin `headroom` CLI binary (`status`, `usage`, `add`, `capture`, `switch`, `reset`, `reserve`, `rex`, `delete`), bundled inside `/Applications/Headroom.app/Contents/MacOS/cli` and symlinked from `~/.local/bin/headroom`.
-- **`core/swift`**: SwiftPM package wrapping the generated `HeadroomCoreFFI.xcframework` and Swift bindings.
-- **`apps/shared`**: Pure Swift `HeadroomKit` formatting, ordering, and presentation helpers (`swift test`).
-- **`apps/macos`**: Native SwiftUI `MenuBarExtra(.window)` app + single-pane Settings window (`Headroom`), unit-tested `AppModels`, optical-size 1980s PVM CRT `AppIcon.appiconset` (`scripts/build-icon`), Apple Development signing, and Debug/Release data isolation.
+- **`core/headroom-core`**: `#![forbid(unsafe_code)]` Rust library exported via UniFFI (`0.32.2`).
+- **`core/headroom-cli`**: Thin `clap` CLI embedded at `Headroom.app/Contents/MacOS/cli`.
+- **`apps/shared`**: Pure Swift `HeadroomKit` formatting, ordering, and presentation helpers.
+- **`apps/macos`**: Native SwiftUI `MenuBarExtra(.window)` menu bar app, single-pane Settings window, optical-size `AppIcon.appiconset`, and Sparkle 2 updater.
 
-## Development & Install
+See [`docs/architecture.md`](docs/architecture.md), [`docs/releasing.md`](docs/releasing.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and [`SECURITY.md`](SECURITY.md).
 
-```bash
-scripts/build-icon # Regenerate optical-size macOS AppIcon.appiconset PNGs from assets/icon/
-scripts/check      # Rust fmt/clippy/test, XCFramework build, Swift tests/format, XcodeGen, Xcode Debug build+test
-scripts/install    # Release build, embed CLI inside Headroom.app, deep codesign verify, atomic install + symlink
-```
+## License
 
-See `docs/architecture.md` and `docs/plan.md` for details.
+MIT — see [`LICENSE`](LICENSE).

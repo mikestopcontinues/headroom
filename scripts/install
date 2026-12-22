@@ -67,16 +67,34 @@ cp -R "$built" "$staging"
 cp "$root/core/target/aarch64-apple-darwin/release/headroom" "$staging/Contents/MacOS/cli"
 chmod 755 "$staging/Contents/MacOS/cli"
 
-sign_identity="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development:/ {print $2; exit}')"
-if [[ -z "$sign_identity" ]]; then
-    echo "No Apple Development signing identity found." >&2
-    exit 1
+sign_nested_sparkle() {
+    local identity="$1"
+    local sparkle_fw="$staging/Contents/Frameworks/Sparkle.framework"
+    if [[ -d "$sparkle_fw" ]]; then
+        for nested in \
+            "$sparkle_fw/Versions/B/XPCServices/Installer.xpc" \
+            "$sparkle_fw/Versions/B/XPCServices/Downloader.xpc" \
+            "$sparkle_fw/Versions/B/Updater.app" \
+            "$sparkle_fw/Versions/B/Autoupdate" \
+            "$sparkle_fw"; do
+            if [[ -e "$nested" ]]; then
+                codesign --force --options runtime --timestamp=none --sign "$identity" "$nested"
+            fi
+        done
+    fi
+}
+
+sign_identity="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application:|Apple Development:/ {print $2; exit}')"
+if [[ -n "$sign_identity" ]]; then
+    sign_nested_sparkle "$sign_identity"
+    codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
+        "$staging/Contents/MacOS/cli"
+    codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
+        --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
+        "$staging"
+else
+    codesign --force --deep --sign - "$staging"
 fi
-codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
-    "$staging/Contents/MacOS/cli"
-codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
-    --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
-    "$staging"
 codesign --verify --deep --strict "$staging"
 
 # Unregister build/ copy from LaunchServices so macOS only knows the installed copy.

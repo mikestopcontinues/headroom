@@ -6,5 +6,11 @@
 	<string>$(HEADROOM_DATA_FOLDER)</string>
 	<key>HeadroomCommit</key>
 	<string>$(HEADROOM_COMMIT)</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/mikestopcontinues/headroom/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>$(HEADROOM_SPARKLE_PUBLIC_KEY)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 </dict>
 </plist>

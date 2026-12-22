@@ -1,0 +1,9 @@
+// Default signing settings for open-source and CI builds (ad-hoc).
+// Create a gitignored `Local.xcconfig` beside this file (see `Local.xcconfig.example`)
+// to use your Apple Development or Developer ID team locally.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+HEADROOM_SPARKLE_PUBLIC_KEY =
+
+#include? "Local.xcconfig"

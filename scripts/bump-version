@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Bumps the semantic version in core/Cargo.toml and apps/macos/project.yml.
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+    echo "Usage: scripts/bump-version <semver>  (e.g. scripts/bump-version 0.2.0)" >&2
+    exit 1
+fi
+
+ver="$1"
+if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Invalid SemVer: '$ver'" >&2
+    exit 1
+fi
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+python3 - "$ver" <<'PY'
+import re, sys
+from pathlib import Path
+
+ver = sys.argv[1]
+
+cargo = Path("core/Cargo.toml")
+cargo_text = cargo.read_text()
+cargo_next, n1 = re.subn(r'(?m)^version = "[^"]+"$', f'version = "{ver}"', cargo_text, count=1)
+assert n1 == 1, "Could not find workspace version in core/Cargo.toml"
+cargo.write_text(cargo_next)
+
+proj = Path("apps/macos/project.yml")
+proj_text = proj.read_text()
+proj_next, n2 = re.subn(r'(?m)^    MARKETING_VERSION: "[^"]+"$', f'    MARKETING_VERSION: "{ver}"', proj_text, count=1)
+assert n2 == 1, "Could not find MARKETING_VERSION in apps/macos/project.yml"
+proj.write_text(proj_next)
+print(f"Updated core/Cargo.toml and apps/macos/project.yml to {ver}")
+PY
+
+echo "Next steps:"
+echo "  1. Update CHANGELOG.md with a '## [$ver] - $(date +%Y-%m-%d)' section"
+echo "  2. Run scripts/check"
+echo "  3. Commit and tag: git tag v$ver && git push origin master --tags"

@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Builds a versioned Release package of Headroom.app (with embedded CLI),
+# optionally signs with Developer ID + notarizes + staples + generates Sparkle
+# appcast.xml, and outputs dist/Headroom-<version>-arm64.{zip,dmg} + SHA256SUMS.txt.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+version=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --version)
+            version="${2:-}"
+            shift 2
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ -z "$version" ]]; then
+    version="$(awk -F'"' '/^version = / {print $2; exit}' core/Cargo.toml)"
+fi
+if [[ -z "$version" ]]; then
+    echo "Could not resolve version" >&2
+    exit 1
+fi
+
+commit="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+build_num="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+sparkle_pub="${HEADROOM_SPARKLE_PUBLIC_KEY:-}"
+
+dist="$root/dist"
+rm -rf "$dist"
+mkdir -p "$dist"
+
+echo "==> Building Headroom v$version (build $build_num, commit $commit)"
+scripts/build-core
+MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path core/Cargo.toml \
+    --package headroom-cli --release --target aarch64-apple-darwin
+
+xcodegen generate --spec apps/macos/project.yml --quiet
+xcodebuild -project apps/macos/Headroom.xcodeproj -scheme Headroom \
+    -configuration Release \
+    -destination platform=macOS \
+    -derivedDataPath build \
+    MARKETING_VERSION="$version" \
+    CURRENT_PROJECT_VERSION="$build_num" \
+    HEADROOM_COMMIT="$commit" \
+    HEADROOM_SPARKLE_PUBLIC_KEY="$sparkle_pub" \
+    CODE_SIGN_STYLE=Manual \
+    CODE_SIGN_IDENTITY="-" \
+    DEVELOPMENT_TEAM="" \
+    -quiet build
+
+built="$root/build/Build/Products/Release/Headroom.app"
+app="$dist/Headroom.app"
+cp -R "$built" "$app"
+
+# Embed the CLI inside Contents/MacOS/cli (avoids case-insensitive APFS collision with Headroom)
+cp "$root/core/target/aarch64-apple-darwin/release/headroom" "$app/Contents/MacOS/cli"
+chmod 755 "$app/Contents/MacOS/cli"
+
+# Sign with Developer ID Application if installed, else Apple Development, else ad-hoc.
+dev_id="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
+apple_dev="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $2; exit}')"
+
+sign_nested_sparkle() {
+    local identity="$1"
+    local ts_flag="$2"
+    local sparkle_fw="$app/Contents/Frameworks/Sparkle.framework"
+    if [[ -d "$sparkle_fw" ]]; then
+        for nested in \
+            "$sparkle_fw/Versions/B/XPCServices/Installer.xpc" \
+            "$sparkle_fw/Versions/B/XPCServices/Downloader.xpc" \
+            "$sparkle_fw/Versions/B/Updater.app" \
+            "$sparkle_fw/Versions/B/Autoupdate" \
+            "$sparkle_fw"; do
+            if [[ -e "$nested" ]]; then
+                codesign --force --options runtime $ts_flag --sign "$identity" "$nested"
+            fi
+        done
+    fi
+}
+
+if [[ -n "$dev_id" ]]; then
+    echo "==> Signing with Developer ID: $dev_id"
+    sign_nested_sparkle "$dev_id" "--timestamp"
+    codesign --force --options runtime --timestamp --sign "$dev_id" "$app/Contents/MacOS/cli"
+    codesign --force --options runtime --timestamp --sign "$dev_id" \
+        --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
+        "$app"
+elif [[ -n "$apple_dev" ]]; then
+    echo "==> Signing with local Apple Development cert (not distributable outside this Mac)"
+    sign_nested_sparkle "$apple_dev" "--timestamp=none"
+    codesign --force --options runtime --timestamp=none --sign "$apple_dev" "$app/Contents/MacOS/cli"
+    codesign --force --options runtime --timestamp=none --sign "$apple_dev" \
+        --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
+        "$app"
+else
+    echo "==> Ad-hoc signing Headroom.app"
+    codesign --force --deep --sign - "$app"
+fi
+
+codesign --verify --deep --strict "$app"
+
+# Optional Apple notarization when Developer ID + notary credentials are present.
+if [[ -n "$dev_id" && -n "${APPLE_NOTARY_APPLE_ID:-}" && -n "${APPLE_NOTARY_APP_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+    echo "==> Submitting to Apple notarization service"
+    notary_zip="$dist/.notary-submit.zip"
+    ditto -c -k --keepParent "$app" "$notary_zip"
+    xcrun notarytool submit "$notary_zip" \
+        --apple-id "$APPLE_NOTARY_APPLE_ID" \
+        --password "$APPLE_NOTARY_APP_PASSWORD" \
+        --team-id "$APPLE_TEAM_ID" \
+        --wait
+    rm -f "$notary_zip"
+    xcrun stapler staple "$app"
+fi
+
+# 1. Create Sparkle / Homebrew ZIP archive
+zip_name="Headroom-${version}-arm64.zip"
+zip_path="$dist/$zip_name"
+ditto -c -k --keepParent "$app" "$zip_path"
+
+# 2. Create drag-to-Applications DMG
+dmg_name="Headroom-${version}-arm64.dmg"
+dmg_path="$dist/$dmg_name"
+dmg_stage="$dist/.dmg-stage"
+mkdir -p "$dmg_stage"
+cp -R "$app" "$dmg_stage/Headroom.app"
+ln -s /Applications "$dmg_stage/Applications"
+hdiutil create -volname "Headroom $version" -srcfolder "$dmg_stage" \
+    -ov -format UDZO "$dmg_path" >/dev/null
+rm -rf "$dmg_stage"
+
+if [[ -n "$dev_id" && -n "${APPLE_NOTARY_APPLE_ID:-}" && -n "${APPLE_NOTARY_APP_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+    codesign --force --timestamp --sign "$dev_id" "$dmg_path"
+    xcrun notarytool submit "$dmg_path" \
+        --apple-id "$APPLE_NOTARY_APPLE_ID" \
+        --password "$APPLE_NOTARY_APP_PASSWORD" \
+        --team-id "$APPLE_TEAM_ID" \
+        --wait
+    xcrun stapler staple "$dmg_path"
+fi
+
+# 3. Checksums
+(cd "$dist" && shasum -a 256 "$zip_name" "$dmg_name" > SHA256SUMS.txt)
+
+# 4. Generate Sparkle appcast.xml if EdDSA private key is supplied
+if [[ -n "${SPARKLE_PRIVATE_ED_KEY:-}" ]]; then
+    echo "==> Signing Sparkle update & generating appcast.xml"
+    sparkle_tools="$dist/.sparkle-tools"
+    mkdir -p "$sparkle_tools"
+    curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz" \
+        | tar -xJ -C "$sparkle_tools"
+    sig_line="$(printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | "$sparkle_tools/bin/sign_update" --ed-key-file - "$zip_path")"
+    ed_sig="$(printf '%s\n' "$sig_line" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
+    zip_len="$(stat -f%z "$zip_path")"
+    pub_date="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+    repo_slug="${REPO:-mikestopcontinues/headroom}"
+
+    cat <<XML > "$dist/appcast.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Headroom Updates</title>
+    <link>https://github.com/${repo_slug}/releases</link>
+    <description>Most recent releases of Headroom for macOS.</description>
+    <language>en</language>
+    <item>
+      <title>Headroom ${version}</title>
+      <pubDate>${pub_date}</pubDate>
+      <sparkle:version>${build_num}</sparkle:version>
+      <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://github.com/${repo_slug}/releases/download/v${version}/${zip_name}"
+        length="${zip_len}"
+        type="application/octet-stream"
+        sparkle:edSignature="${ed_sig}" />
+    </item>
+  </channel>
+</rss>
+XML
+    rm -rf "$sparkle_tools"
+fi
+
+rm -rf "$app"
+echo "==> Packaged release artifacts in $dist:"
+ls -lh "$dist"

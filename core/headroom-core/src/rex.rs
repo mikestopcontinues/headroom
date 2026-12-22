@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn provider_cli_matching_and_resume_normalization() {
         assert_eq!(
-            match_provider_for_cli("node", "claude", "/Users/mike/.local/bin/claude"),
+            match_provider_for_cli("node", "claude", "/Users/dev/.local/bin/claude"),
             Some((Provider::Claude, "claude".to_owned()))
         );
         assert_eq!(
@@ -426,11 +426,11 @@ mod tests {
             Some((Provider::Antigravity, "agy".to_owned()))
         );
         assert_eq!(
-            match_provider_for_cli("grok", "grok", "/Users/mike/.grok/bin/grok"),
+            match_provider_for_cli("grok", "grok", "/Users/dev/.grok/bin/grok"),
             Some((Provider::GrokBuild, "grok".to_owned()))
         );
         assert_eq!(
-            match_provider_for_cli("node", "pi", "/Users/mike/.local/bin/pi"),
+            match_provider_for_cli("node", "pi", "/Users/dev/.local/bin/pi"),
             None
         );
 

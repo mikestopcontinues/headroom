@@ -1,5 +1,6 @@
 # Build artifacts
 /build/
+/dist/
 /core/target/
 /core/swift/Generated/
 /core/swift/.build/
@@ -7,6 +8,7 @@
 /apps/shared/.build/
 /apps/shared/.swiftpm/
 /apps/macos/*.xcodeproj/
+/apps/macos/Local.xcconfig
 
 # OS & editor
 .DS_Store

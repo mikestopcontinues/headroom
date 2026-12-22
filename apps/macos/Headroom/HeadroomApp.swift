@@ -8,6 +8,7 @@ enum Navigation {
 @main
 struct HeadroomApp: App {
     private let model = AppModel.makeLive()
+    private let updater = UpdaterController()
 
     var body: some Scene {
         MenuBarExtra {
@@ -18,13 +19,21 @@ struct HeadroomApp: App {
         .menuBarExtraStyle(.window)
 
         Window("Headroom Settings", id: Navigation.settingsID) {
-            SettingsView(model: model)
+            SettingsView(model: model, updater: updater)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 SettingsOpenerButton()
+            }
+            if updater.isConfigured {
+                CommandGroup(after: .appInfo) {
+                    Button("Check for Updates…") {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
+                }
             }
         }
     }
