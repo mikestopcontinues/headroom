@@ -97,19 +97,11 @@ struct PopoverView: View {
     private var headerBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
-                ZStack {
-                    Image(nsImage: ProviderIcon.pinchedStarImage(size: 15))
-                        .renderingMode(.template)
-                        .foregroundStyle(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.92))
-                        .offset(x: -1.8)
-                    Image(nsImage: ProviderIcon.pinchedStarImage(size: 15))
-                        .renderingMode(.template)
-                        .foregroundStyle(Color(red: 1.0, green: 0.16, blue: 0.45).opacity(0.88))
-                        .offset(x: 1.8)
-                    Image(nsImage: ProviderIcon.pinchedStarImage(size: 15))
-                        .renderingMode(.template)
-                        .foregroundStyle(.white)
-                }
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 18, height: 18)
 
                 Text("HEADROOM")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
