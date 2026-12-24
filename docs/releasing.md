@@ -16,6 +16,10 @@ Brand-shared items (`API Credential`) use `<brand>.<purpose>` (`msc.*`, with `de
 | `msc.homebrew-tap` *(or `devxp.homebrew-tap`)* | Shared across brand's tap | `credential` |
 | `headroom.sparkle` | Per-app (brand-independent) | `public_key`, `private_key` |
 
+### Signing Mode (`ENABLE_DEVELOPER_ID`)
+
+`.github/workflows/release.yml` defaults to `ENABLE_DEVELOPER_ID: 'false'` (ad-hoc signed releases + Sparkle EdDSA `appcast.xml` + Homebrew tap updates). When an active Apple Developer Program membership and `Developer ID Application` `.p12` are stored in `msc.apple-release-signing`, flip `ENABLE_DEVELOPER_ID: 'true'` to enable fail-closed Developer ID signing, Apple `notarytool` notarization, and stapling.
+
 ### Setting Up Each Item
 
 1. **`msc.apple-release-signing`** (`API Credential`):

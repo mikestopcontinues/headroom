@@ -21,6 +21,7 @@ jobs:
     runs-on: macos-26
     env:
       REPO: ${{ github.repository }}
+      ENABLE_DEVELOPER_ID: 'false'
       APPLE_ITEM: msc.apple-release-signing
       TAP_ITEM: msc.homebrew-tap
       SPARKLE_ITEM: headroom.sparkle
@@ -61,6 +62,22 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          HOMEBREW_TAP_TOKEN: >-
+            op://Cloud/${{ env.TAP_ITEM }}/credential
+          HEADROOM_SPARKLE_PUBLIC_KEY: >-
+            op://Cloud/${{ env.SPARKLE_ITEM }}/public_key
+          SPARKLE_PRIVATE_ED_KEY: >-
+            op://Cloud/${{ env.SPARKLE_ITEM }}/private_key
+
+      - name: Load Apple Developer ID secrets from 1Password (if enabled)
+        if: >-
+          steps.op_check.outputs.enabled == 'true' &&
+          env.ENABLE_DEVELOPER_ID == 'true'
+        uses: 1Password/load-secrets-action@v5
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           APPLE_DEVELOPER_ID_CERT_P12: >-
             op://Cloud/${{ env.APPLE_ITEM }}/cert_p12_b64
           APPLE_DEVELOPER_ID_CERT_PASSWORD: >-
@@ -71,12 +88,6 @@ jobs:
             op://Cloud/${{ env.APPLE_ITEM }}/notary_apple_id
           APPLE_NOTARY_APP_PASSWORD: >-
             op://Cloud/${{ env.APPLE_ITEM }}/notary_app_password
-          HOMEBREW_TAP_TOKEN: >-
-            op://Cloud/${{ env.TAP_ITEM }}/credential
-          HEADROOM_SPARKLE_PUBLIC_KEY: >-
-            op://Cloud/${{ env.SPARKLE_ITEM }}/public_key
-          SPARKLE_PRIVATE_ED_KEY: >-
-            op://Cloud/${{ env.SPARKLE_ITEM }}/private_key
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -92,7 +103,8 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Import Developer ID certificate (if configured)
+      - name: Import Developer ID certificate (if enabled)
+        if: env.ENABLE_DEVELOPER_ID == 'true'
         run: |
           if [[ -z "${APPLE_DEVELOPER_ID_CERT_P12:-}" ]]; then
             echo "No Developer ID certificate loaded; skipping import."

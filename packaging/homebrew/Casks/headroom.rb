@@ -14,6 +14,12 @@ cask "headroom" do
   app "Headroom.app"
   binary "#{appdir}/Headroom.app/Contents/MacOS/cli", target: "headroom"
 
+  caveats <<~EOS
+    Headroom releases are currently ad-hoc signed (not Apple-notarized).
+    Install with --no-quarantine, or clear Gatekeeper quarantine after installing:
+      xattr -dr com.apple.quarantine "#{appdir}/Headroom.app"
+  EOS
+
   zap trash: [
     "~/Library/Application Support/Headroom",
     "~/Library/Preferences/dev.headroom.Headroom.plist",

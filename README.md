@@ -35,14 +35,14 @@
 Installs `/Applications/Headroom.app` and links the bundled `headroom` CLI onto your `PATH`:
 
 ```bash
-brew install --cask mikestopcontinues/tap/headroom
+brew install --cask --no-quarantine mikestopcontinues/tap/headroom
 ```
 
-*(Requires macOS 15 Sequoia or later on Apple Silicon.)*
+*(Requires macOS 15 Sequoia or later on Apple Silicon. Releases are currently ad-hoc signed; `--no-quarantine` skips Gatekeeper until Apple Developer ID notarization is enabled.)*
 
 ### Direct Download
 
-Download the latest `Headroom-<version>-arm64.dmg` from [GitHub Releases](https://github.com/mikestopcontinues/headroom/releases/latest) and drag **Headroom** to **Applications**. Official signed releases check for updates automatically via Sparkle.
+Download the latest `Headroom-<version>-arm64.dmg` from [GitHub Releases](https://github.com/mikestopcontinues/headroom/releases/latest), drag **Headroom** to **Applications**, and clear quarantine (`xattr -dr com.apple.quarantine /Applications/Headroom.app`) on first launch. Releases include EdDSA-signed Sparkle auto-updates.
 
 ### Build from Source
 
