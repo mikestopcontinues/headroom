@@ -39,12 +39,13 @@
 Requires macOS 15 Sequoia or later on Apple Silicon and [Homebrew](https://brew.sh). Installs `/Applications/Headroom.app` and links the bundled `headroom` CLI onto your `PATH`:
 
 ```bash
-brew tap mikestopcontinues/tap
-brew install --cask headroom
+brew install --cask mikestopcontinues/tap/headroom
 xattr -dr com.apple.quarantine /Applications/Headroom.app
 open /Applications/Headroom.app
 ```
 
+> **Important:** Always use the full `mikestopcontinues/tap/headroom` name — official `homebrew/cask` has an unrelated app also named `headroom`, so bare `brew install --cask headroom` will install the wrong app.
+>
 > **Why the `xattr` step?** Releases are currently ad-hoc signed (not Apple-notarized), so macOS Gatekeeper blocks first launch until you clear the quarantine attribute once.
 
 ### Updating
@@ -54,11 +55,11 @@ open /Applications/Headroom.app
 
   ```bash
   brew update
-  brew upgrade --cask --greedy headroom
+  brew upgrade --cask --greedy mikestopcontinues/tap/headroom
   xattr -dr com.apple.quarantine /Applications/Headroom.app
   ```
 
-*(While releases remain ad-hoc signed, macOS may prompt once after an update to re-allow Keychain access for stored accounts — click **Always Allow**.)*
+*(If Homebrew 7 prompts about tap trust, run `brew trust mikestopcontinues/tap` once. While releases remain ad-hoc signed, macOS may prompt once after an update to re-allow Keychain access for stored accounts — click **Always Allow**.)*
 
 ### Direct Download
 
