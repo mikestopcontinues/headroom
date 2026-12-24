@@ -32,18 +32,33 @@
 
 ### Homebrew (Recommended)
 
-Installs `/Applications/Headroom.app` and links the bundled `headroom` CLI onto your `PATH`:
+Requires macOS 15 Sequoia or later on Apple Silicon and [Homebrew](https://brew.sh). Installs `/Applications/Headroom.app` and links the bundled `headroom` CLI onto your `PATH`:
 
 ```bash
-brew install --cask mikestopcontinues/tap/headroom
+brew tap mikestopcontinues/tap
+brew install --cask headroom
 xattr -dr com.apple.quarantine /Applications/Headroom.app
+open /Applications/Headroom.app
 ```
 
-*(Requires macOS 15 Sequoia or later on Apple Silicon. Releases are currently ad-hoc signed, so clearing quarantine once lets Gatekeeper open the app until Apple Developer ID notarization is enabled.)*
+> **Why the `xattr` step?** Releases are currently ad-hoc signed (not Apple-notarized), so macOS Gatekeeper blocks first launch until you clear the quarantine attribute once.
+
+### Updating
+
+- **In-app updates (easiest):** Headroom automatically checks GitHub Releases via EdDSA-signed Sparkle 2 updates (or click the menu bar icon → **Settings (⚙) → Check Now…**). In-app updates clear quarantine automatically.
+- **Via Homebrew:** Because the cask declares `auto_updates true`, plain `brew upgrade` skips Headroom unless you pass `--greedy` (or add `export HOMEBREW_UPGRADE_GREEDY=1` to `~/.zshrc`):
+
+  ```bash
+  brew update
+  brew upgrade --cask --greedy headroom
+  xattr -dr com.apple.quarantine /Applications/Headroom.app
+  ```
+
+*(While releases remain ad-hoc signed, macOS may prompt once after an update to re-allow Keychain access for stored accounts — click **Always Allow**.)*
 
 ### Direct Download
 
-Download the latest `Headroom-<version>-arm64.dmg` from [GitHub Releases](https://github.com/mikestopcontinues/headroom/releases/latest), drag **Headroom** to **Applications**, and clear quarantine (`xattr -dr com.apple.quarantine /Applications/Headroom.app`) on first launch. Releases include EdDSA-signed Sparkle auto-updates.
+Download the latest `Headroom-<version>-arm64.dmg` from [GitHub Releases](https://github.com/mikestopcontinues/headroom/releases/latest), drag **Headroom** to **Applications**, and run `xattr -dr com.apple.quarantine /Applications/Headroom.app` before first launch. Releases include EdDSA-signed Sparkle auto-updates.
 
 ### Build from Source
 
