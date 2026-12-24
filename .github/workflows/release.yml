@@ -21,9 +21,9 @@ jobs:
     runs-on: macos-26
     env:
       REPO: ${{ github.repository }}
-      APPLE_ITEM: MSC - Apple Release Signing
-      TAP_ITEM: MSC - Homebrew Tap
-      SPARKLE_ITEM: Headroom - Sparkle
+      APPLE_ITEM: msc.apple-release-signing
+      TAP_ITEM: msc.homebrew-tap
+      SPARKLE_ITEM: headroom.sparkle
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -72,7 +72,7 @@ jobs:
           APPLE_NOTARY_APP_PASSWORD: >-
             op://Cloud/${{ env.APPLE_ITEM }}/notary_app_password
           HOMEBREW_TAP_TOKEN: >-
-            op://Cloud/${{ env.TAP_ITEM }}/token
+            op://Cloud/${{ env.TAP_ITEM }}/credential
           HEADROOM_SPARKLE_PUBLIC_KEY: >-
             op://Cloud/${{ env.SPARKLE_ITEM }}/public_key
           SPARKLE_PRIVATE_ED_KEY: >-
@@ -110,9 +110,15 @@ jobs:
             -P "${APPLE_DEVELOPER_ID_CERT_PASSWORD:-}" \
             -A -t cert -f pkcs12 -k "$keychain"
           security set-key-partition-list \
-            -S apple-tool:,apple: -k "$keychain_pass" "$keychain"
-          security list-keychains -d user -s "$keychain"
+            -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security default-keychain -d user -s "$keychain"
           rm -f "$cert_file"
+          if ! security find-identity -v -p codesigning \
+            | grep -q "Developer ID Application:"; then
+            echo "ERROR: Developer ID Application identity not found" >&2
+            exit 1
+          fi
 
       - name: Run full verification suite
         run: scripts/check

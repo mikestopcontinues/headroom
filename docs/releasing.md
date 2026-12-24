@@ -8,22 +8,22 @@ The release workflow loads all signing, notarization, Sparkle, and Homebrew tap 
 
 ### Vault Item Layout
 
-Brand-shared items use `<Brand> - <Purpose>` (controlled by `BRAND: MSC` in `release.yml`, with `DevXP` parallel siblings ready whenever needed). App-specific items stay brand-independent (`<App> - <Purpose>`) so moving an app between brands never requires renaming items or rotating Sparkle update keys.
+Brand-shared items (`API Credential`) use `<brand>.<purpose>` (`msc.*`, with `devxp.*` parallel siblings ready whenever needed). App-specific items stay brand-independent (`<app>.<purpose>`) so moving an app between brands never requires renaming items or rotating Sparkle update keys.
 
-| Item in `Cloud` Vault | Scope | Fields |
+| Item in `Cloud` Vault (`API Credential`) | Scope | Fields |
 | :--- | :--- | :--- |
-| `MSC - Apple Release Signing` *(or `DevXP - Apple Release Signing`)* | Shared across brand's Mac apps | `cert_p12_b64`, `cert_password`, `team_id`, `notary_apple_id`, `notary_app_password` |
-| `MSC - Homebrew Tap` *(or `DevXP - Homebrew Tap`)* | Shared across brand's tap | `token` |
-| `Headroom - Sparkle` | Per-app (brand-independent) | `public_key`, `private_key` |
+| `msc.apple-release-signing` *(or `devxp.apple-release-signing`)* | Shared across brand's Mac apps | `cert_p12_b64`, `cert_password`, `team_id`, `notary_apple_id`, `notary_app_password` |
+| `msc.homebrew-tap` *(or `devxp.homebrew-tap`)* | Shared across brand's tap | `credential` |
+| `headroom.sparkle` | Per-app (brand-independent) | `public_key`, `private_key` |
 
 ### Setting Up Each Item
 
-1. **`MSC - Apple Release Signing`:**
+1. **`msc.apple-release-signing`** (`API Credential`):
    - Create a **Developer ID Application** certificate in Xcode (**Settings → Accounts → Manage Certificates… → `+`**), export it from Keychain Access as `DeveloperID.p12`, and set `cert_p12_b64` to `base64 -i DeveloperID.p12 | tr -d '\n'` and `cert_password` to the export password.
    - Set `team_id` (10-char Apple Team ID), `notary_apple_id` (Apple ID email), and `notary_app_password` (app-specific password from `https://account.apple.com`).
-2. **`MSC - Homebrew Tap`:**
-   - Create a fine-grained GitHub PAT (`https://github.com/settings/personal-access-tokens/new`) scoped solely to `mikestopcontinues/homebrew-tap` with **Contents: Read and write**, and store it in `token`.
-3. **`Headroom - Sparkle`:**
+2. **`msc.homebrew-tap`** (`API Credential`):
+   - Create a fine-grained GitHub PAT (`https://github.com/settings/personal-access-tokens/new`) scoped solely to `mikestopcontinues/homebrew-tap` with **Contents: Read and write**, and store it in the built-in `credential` field.
+3. **`headroom.sparkle`** (`API Credential`):
    - Generate once with Sparkle's `generate_keys --account headroom` and store the public key in `public_key` and exported private key in `private_key`.
 4. **GitHub Repository Secret:**
    - Create a read-only 1Password Service Account for the `Cloud` vault and set it on the repo:
