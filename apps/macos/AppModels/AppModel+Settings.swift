@@ -20,30 +20,59 @@ extension AppModel {
         return appSupport.appendingPathComponent("Headroom", isDirectory: true).path
     }
 
-    /// Copies production `settings.json` into the dev data directory on every launch,
-    /// always forcing `launch_at_login` to `false` so Headroom Dev never registers as a login item.
+    /// Copies production `settings.json` (forcing `launch_at_login` to `false`), `state.json`,
+    /// and `vault/` into the dev data directory on every launch so Headroom Dev mirrors prod
+    /// accounts, reserves, and preferences without ever registering as a login item.
     public static func syncProdSettingsToDev(prodDataDir: String, devDataDir: String) {
         let fm = FileManager.default
-        let prodSettingsURL = URL(fileURLWithPath: prodDataDir, isDirectory: true)
-            .appendingPathComponent("settings.json")
-        guard let data = try? Data(contentsOf: prodSettingsURL),
-            var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            return
-        }
-        json["launch_at_login"] = false
-        guard
-            let sanitized = try? JSONSerialization.data(
-                withJSONObject: json,
-                options: [.prettyPrinted, .sortedKeys]
-            )
-        else {
-            return
-        }
+        let prodDirURL = URL(fileURLWithPath: prodDataDir, isDirectory: true)
         let devDirURL = URL(fileURLWithPath: devDataDir, isDirectory: true)
         try? fm.createDirectory(at: devDirURL, withIntermediateDirectories: true)
-        let devSettingsURL = devDirURL.appendingPathComponent("settings.json")
-        try? sanitized.write(to: devSettingsURL, options: .atomic)
+
+        let prodSettingsURL = prodDirURL.appendingPathComponent("settings.json")
+        if let data = try? Data(contentsOf: prodSettingsURL),
+            var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            json["launch_at_login"] = false
+            if let sanitized = try? JSONSerialization.data(
+                withJSONObject: json,
+                options: [.prettyPrinted, .sortedKeys]
+            ) {
+                try? sanitized.write(
+                    to: devDirURL.appendingPathComponent("settings.json"),
+                    options: .atomic
+                )
+            }
+        }
+
+        let prodStateURL = prodDirURL.appendingPathComponent("state.json")
+        if let stateData = try? Data(contentsOf: prodStateURL) {
+            try? stateData.write(
+                to: devDirURL.appendingPathComponent("state.json"),
+                options: .atomic
+            )
+        }
+
+        let prodVaultURL = prodDirURL.appendingPathComponent("vault", isDirectory: true)
+        if fm.fileExists(atPath: prodVaultURL.path) {
+            let devVaultURL = devDirURL.appendingPathComponent("vault", isDirectory: true)
+            let stagingURL = devDirURL.appendingPathComponent(
+                ".vault-sync-\(UUID().uuidString)",
+                isDirectory: true
+            )
+            defer { try? fm.removeItem(at: stagingURL) }
+            do {
+                try fm.copyItem(at: prodVaultURL, to: stagingURL)
+                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagingURL.path)
+                if fm.fileExists(atPath: devVaultURL.path) {
+                    _ = try fm.replaceItemAt(devVaultURL, withItemAt: stagingURL)
+                } else {
+                    try fm.moveItem(at: stagingURL, to: devVaultURL)
+                }
+            } catch {
+                // Best-effort mirror; keep running with existing dev vault if copy fails.
+            }
+        }
     }
 
     public func captureCurrent(provider: Provider, label: String, floorPercent: UInt8) async {
@@ -120,6 +149,12 @@ extension AppModel {
     }
 
     public func deleteAccount(provider: Provider, accountId: String) {
+        guard !isDevBuild else {
+            setBanner(
+                "Account deletion is disabled in Headroom Dev to protect production Keychain slots."
+            )
+            return
+        }
         guard let core else { return }
         Task {
             do {

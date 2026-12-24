@@ -12,6 +12,7 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
     )
     var failGracefulQuit = false
     var lastForceQuitArg: Bool?
+    var deletedAccounts: [(Provider, String)] = []
     var pendingAlerts: [ReserveAlert] = []
 
     func dashboard() throws -> DashboardSnapshot {
@@ -127,7 +128,9 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
     ) throws -> AccountView {
         try dashboard().providers[0].accounts[0]
     }
-    func deleteAccount(provider: Provider, accountId: String) throws {}
+    func deleteAccount(provider: Provider, accountId: String) throws {
+        deletedAccounts.append((provider, accountId))
+    }
     func updateSettings(settings: AppSettings) throws -> AppSettings {
         currentSettings = settings
         return settings
@@ -253,7 +256,7 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
 }
 
 @MainActor
-@Test func devBuildNeverInstallsLoginItem() {
+@Test func devBuildNeverInstallsLoginItemOrDeletesProdSlots() {
     let core = FakeCore()
     let login = FakeLoginItem()
     let model = AppModel(
@@ -267,10 +270,13 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     model.setLaunchAtLogin(true)
     #expect(login.lastValue == nil)
     #expect(model.snapshot.settings.launchAtLogin == false)
+
+    model.deleteAccount(provider: .claude, accountId: "claude-personal")
+    #expect(core.deletedAccounts.isEmpty)
 }
 
 @MainActor
-@Test func syncProdSettingsToDevCopiesSettingsAndForcesLaunchAtLoginFalse() throws {
+@Test func syncProdSettingsToDevCopiesSettingsStateAndVaultAndForcesLaunchAtLoginFalse() throws {
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent(
         "headroom-dev-sync-\(UUID().uuidString)",
@@ -280,7 +286,8 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
 
     let prodDir = root.appendingPathComponent("Headroom", isDirectory: true)
     let devDir = root.appendingPathComponent("Headroom Dev", isDirectory: true)
-    try fm.createDirectory(at: prodDir, withIntermediateDirectories: true)
+    let prodVaultSlot = prodDir.appendingPathComponent("vault/claude/slot-1", isDirectory: true)
+    try fm.createDirectory(at: prodVaultSlot, withIntermediateDirectories: true)
 
     let prodJSON: [String: Any] = [
         "poll_interval_minutes": 10,
@@ -290,6 +297,10 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     ]
     let prodData = try JSONSerialization.data(withJSONObject: prodJSON)
     try prodData.write(to: prodDir.appendingPathComponent("settings.json"))
+
+    let statePayload = Data("{\"schema_version\":1,\"accounts\":[{\"id\":\"slot-1\"}]}".utf8)
+    try statePayload.write(to: prodDir.appendingPathComponent("state.json"))
+    try Data("session".utf8).write(to: prodVaultSlot.appendingPathComponent("meta.json"))
 
     AppModel.syncProdSettingsToDev(prodDataDir: prodDir.path, devDataDir: devDir.path)
 
@@ -301,4 +312,9 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     #expect((synced["pinned_providers"] as? [String]) == ["claude", "codex", "grok_build"])
     #expect((synced["restart_idle_rex_panes"] as? Bool) == false)
     #expect((synced["launch_at_login"] as? Bool) == false)
+
+    let syncedState = try Data(contentsOf: devDir.appendingPathComponent("state.json"))
+    #expect(syncedState == statePayload)
+    let syncedVaultFile = devDir.appendingPathComponent("vault/claude/slot-1/meta.json")
+    #expect(try Data(contentsOf: syncedVaultFile) == Data("session".utf8))
 }

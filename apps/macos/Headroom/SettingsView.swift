@@ -194,7 +194,12 @@ private struct AccountReserveRow: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
-            .help("Remove account from vault")
+            .disabled(model.isDevBuild)
+            .help(
+                model.isDevBuild
+                    ? "Disabled in Headroom Dev to protect production Keychain slots"
+                    : "Remove account from vault"
+            )
         }
         .onChange(of: account.reserveFloorPercent) { _, newValue in
             floor = newValue
