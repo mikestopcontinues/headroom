@@ -109,14 +109,19 @@ jobs:
           security import "$cert_file" \
             -P "${APPLE_DEVELOPER_ID_CERT_PASSWORD:-}" \
             -A -t cert -f pkcs12 -k "$keychain"
+          curl -fsSL \
+            "https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer" \
+            -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain"
           security set-key-partition-list \
             -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain"
           security list-keychains -d user -s "$keychain" login.keychain-db
           security default-keychain -d user -s "$keychain"
-          rm -f "$cert_file"
+          rm -f "$cert_file" "$RUNNER_TEMP/DeveloperIDG2CA.cer"
           if ! security find-identity -v -p codesigning \
             | grep -q "Developer ID Application:"; then
-            echo "ERROR: Developer ID Application identity not found" >&2
+            echo "ERROR: Developer ID Application identity not found:" >&2
+            security find-identity -p codesigning >&2
             exit 1
           fi
 
