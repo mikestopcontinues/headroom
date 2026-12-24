@@ -8,6 +8,10 @@
   Native macOS menu bar utility &amp; CLI to switch AI subscriptions, restart running desktop apps and idle Rex panes, redeem banked resets, and protect personal reserve capacity.
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/headroom.webp" width="385" alt="Headroom menu bar meters and popover showing Claude, Codex, Antigravity, and Grok Build accounts and reserve usage bars" />
+</p>
+
 ---
 
 ## Features
