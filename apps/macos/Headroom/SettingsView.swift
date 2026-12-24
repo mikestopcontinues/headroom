@@ -15,13 +15,25 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("General") {
-                Toggle(
-                    "Launch at login",
-                    isOn: Binding(
-                        get: { model.snapshot.settings.launchAtLogin },
-                        set: { model.setLaunchAtLogin($0) }
+                if model.isDevBuild {
+                    Toggle(isOn: .constant(false)) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Launch at login")
+                            Text("Disabled in Headroom Dev · inherits prod settings on launch")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(true)
+                } else {
+                    Toggle(
+                        "Launch at login",
+                        isOn: Binding(
+                            get: { model.snapshot.settings.launchAtLogin },
+                            set: { model.setLaunchAtLogin($0) }
+                        )
                     )
-                )
+                }
 
                 Toggle(
                     "Restart idle Rex CLI panes on switch",

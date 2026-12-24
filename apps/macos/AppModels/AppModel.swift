@@ -16,6 +16,7 @@ public final class AppModel {
     public private(set) var pendingForceQuit: PendingForceQuit?
 
     public private(set) var isPopoverOpen = false
+    public let isDevBuild: Bool
 
     let core: HeadroomCoreProtocol?
     let notifications: NotificationDispatching
@@ -35,12 +36,14 @@ public final class AppModel {
         notifications: NotificationDispatching = UserNotificationDispatcher(),
         loginItem: LoginItemControlling = ServiceManagementLoginItem(),
         terminal: TerminalLaunching = DefaultTerminalLauncher(),
+        isDevBuild: Bool = false,
         startBackgroundTasks: Bool = true
     ) {
         self.core = core
         self.notifications = notifications
         self.loginItem = loginItem
         self.terminal = terminal
+        self.isDevBuild = isDevBuild
         self.snapshot = Self.emptySnapshot()
 
         if startBackgroundTasks {
@@ -57,12 +60,27 @@ public final class AppModel {
     }
 
     public static func makeLive() -> AppModel {
+        let isDev = isCurrentProcessDevBuild
         let dataDir = resolveDataDirectory()
+        if isDev {
+            DisabledLoginItem.ensureUnregistered()
+            let prodDir = resolveProductionDataDirectory()
+            if dataDir != prodDir {
+                syncProdSettingsToDev(prodDataDir: prodDir, devDataDir: dataDir)
+            }
+        }
+        let loginController: LoginItemControlling =
+            isDev ? DisabledLoginItem() : ServiceManagementLoginItem()
         do {
             let core = try HeadroomCore.open(dataDir: dataDir)
-            return AppModel(core: core)
+            return AppModel(core: core, loginItem: loginController, isDevBuild: isDev)
         } catch {
-            let model = AppModel(core: nil, startBackgroundTasks: false)
+            let model = AppModel(
+                core: nil,
+                loginItem: loginController,
+                isDevBuild: isDev,
+                startBackgroundTasks: false
+            )
             model.lastErrorMessage = "Failed to initialize core: \(error.localizedDescription)"
             return model
         }

@@ -8,7 +8,7 @@ cask "headroom" do
   homepage "https://github.com/mikestopcontinues/headroom"
 
   auto_updates true
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
   depends_on arch: :arm64
 
   app "Headroom.app"
@@ -16,7 +16,7 @@ cask "headroom" do
 
   caveats <<~EOS
     Headroom releases are currently ad-hoc signed (not Apple-notarized).
-    Install with --no-quarantine, or clear Gatekeeper quarantine after installing:
+    If macOS Gatekeeper blocks first launch, clear the quarantine attribute once:
       xattr -dr com.apple.quarantine "#{appdir}/Headroom.app"
   EOS
 

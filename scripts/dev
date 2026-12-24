@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Builds Debug Headroom Dev.app, signs it locally, installs it to
+# /Applications/Headroom Dev.app (side-by-side with production Headroom.app),
+# and launches it. Safe to run from any branch or with uncommitted edits.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+target_dir="${1:-/Applications}"
+app_name="Headroom Dev.app"
+dest_app="$target_dir/$app_name"
+bundle_id="dev.headroom.Headroom.Development"
+
+commit="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+build_num="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+
+echo "==> Building Rust core (Headroom Dev)"
+scripts/build-core
+
+echo "==> Generating Xcode project & building Debug app (Headroom Dev)"
+xcodegen generate --spec apps/macos/project.yml --quiet
+xcodebuild -project apps/macos/Headroom.xcodeproj -scheme Headroom \
+    -configuration Debug \
+    -destination platform=macOS \
+    -derivedDataPath build \
+    CURRENT_PROJECT_VERSION="$build_num" \
+    HEADROOM_COMMIT="$commit" \
+    -quiet build
+
+built="$root/build/Build/Products/Debug/$app_name"
+if [[ ! -d "$built" ]]; then
+    echo "Expected Debug bundle at $built" >&2
+    exit 1
+fi
+
+staging="$target_dir/.${app_name}.staging.$$"
+previous="$target_dir/.${app_name}.previous.$$"
+
+cleanup() {
+    rm -rf "$staging"
+    if [[ -d "$previous" && ! -d "$dest_app" ]]; then
+        mv "$previous" "$dest_app"
+    fi
+    rm -rf "$previous"
+}
+trap cleanup EXIT
+
+cp -R "$built" "$staging"
+
+sign_nested_sparkle() {
+    local identity="$1"
+    local sparkle_fw="$staging/Contents/Frameworks/Sparkle.framework"
+    if [[ -d "$sparkle_fw" ]]; then
+        for nested in \
+            "$sparkle_fw/Versions/B/XPCServices/Installer.xpc" \
+            "$sparkle_fw/Versions/B/XPCServices/Downloader.xpc" \
+            "$sparkle_fw/Versions/B/Updater.app" \
+            "$sparkle_fw/Versions/B/Autoupdate" \
+            "$sparkle_fw"; do
+            if [[ -e "$nested" ]]; then
+                codesign --force --options runtime --timestamp=none --sign "$identity" "$nested"
+            fi
+        done
+    fi
+}
+
+sign_identity="$(security find-identity -v -p codesigning | awk '/Developer ID Application:|Apple Development:/ {print $2; exit}')"
+if [[ -n "$sign_identity" ]]; then
+    sign_nested_sparkle "$sign_identity"
+    codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
+        --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
+        "$staging"
+else
+    codesign --force --deep --sign - "$staging"
+fi
+codesign --verify --deep --strict "$staging"
+
+# Unregister build/ copy from LaunchServices so macOS only tracks the installed dev bundle.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$built" >/dev/null 2>&1 || true
+rm -rf "$built"
+
+# Quit any existing Headroom Dev instance cleanly by its dev bundle ID.
+osascript -l JavaScript -e '
+ObjC.import("AppKit");
+function run(argv) {
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
+  for (let i = 0; i < apps.count; i++) {
+    apps.objectAtIndex(i).terminate();
+  }
+}
+' "$bundle_id" >/dev/null 2>&1 || true
+
+for _ in $(seq 1 40); do
+    running="$(osascript -l JavaScript -e '
+ObjC.import("AppKit");
+function run(argv) {
+  return $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]).count;
+}
+' "$bundle_id" 2>/dev/null || echo 0)"
+    [[ "$running" == "0" ]] && break
+    sleep 0.1
+done
+
+if [[ -d "$dest_app" ]]; then
+    mv "$dest_app" "$previous"
+fi
+mv "$staging" "$dest_app"
+rm -rf "$previous"
+
+echo "==> Installed $dest_app (bundle $bundle_id, commit $commit)"
+open "$dest_app"
+echo "==> Headroom Dev launched."

@@ -7,6 +7,12 @@ import SwiftUI
 struct MenuBarLabel: View {
     let model: AppModel
 
+    private var iconColor: NSColor {
+        model.isDevBuild
+            ? NSColor.labelColor.withAlphaComponent(0.45)
+            : .labelColor
+    }
+
     var body: some View {
         // When no providers are pinned, show the AI pinched star + health dot.
         // When providers are pinned, show only the pinned flat service marks +
@@ -17,7 +23,7 @@ struct MenuBarLabel: View {
                 meters: model.pinnedBarMeters
             )
         )
-        .accessibilityLabel("Headroom")
+        .accessibilityLabel(model.isDevBuild ? "Headroom Dev" : "Headroom")
     }
 
     private func renderMenuBarStrip(
@@ -62,7 +68,7 @@ struct MenuBarLabel: View {
                     width: iconSize,
                     height: iconSize
                 )
-                ProviderIcon.drawMark(for: meter.provider, in: iconRect, color: .labelColor)
+                ProviderIcon.drawMark(for: meter.provider, in: iconRect, color: iconColor)
 
                 let barStartX = cursorX + iconSize + iconBarGap
                 if let weekly = meter.weeklyRemaining, let fiveHour = meter.fiveHourRemaining {
@@ -115,7 +121,7 @@ struct MenuBarLabel: View {
         let dotColor = healthNSColor(worstHealth)
         let image = NSImage(size: NSSize(width: width, height: barHeight), flipped: false) { _ in
             let starRect = NSRect(x: 0.5, y: (barHeight - 17) / 2, width: 17, height: 17)
-            ProviderIcon.drawPinchedStar(in: starRect, color: .labelColor)
+            ProviderIcon.drawPinchedStar(in: starRect, color: iconColor)
             if let dotColor {
                 let dotRect = NSRect(x: width - 6, y: 2.5, width: 5.5, height: 5.5)
                 dotColor.setFill()
@@ -123,7 +129,7 @@ struct MenuBarLabel: View {
             }
             return true
         }
-        image.isTemplate = (worstHealth == .unknown)
+        image.isTemplate = (!model.isDevBuild && worstHealth == .unknown)
         return image
     }
 

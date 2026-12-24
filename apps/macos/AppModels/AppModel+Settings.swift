@@ -4,6 +4,48 @@ import HeadroomCore
 import HeadroomKit
 
 extension AppModel {
+    public static var isCurrentProcessDevBuild: Bool {
+        #if DEBUG
+            return true
+        #else
+            return Bundle.main.bundleIdentifier == "dev.headroom.Headroom.Development"
+        #endif
+    }
+
+    public static func resolveProductionDataDirectory() -> String {
+        let appSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+        return appSupport.appendingPathComponent("Headroom", isDirectory: true).path
+    }
+
+    /// Copies production `settings.json` into the dev data directory on every launch,
+    /// always forcing `launch_at_login` to `false` so Headroom Dev never registers as a login item.
+    public static func syncProdSettingsToDev(prodDataDir: String, devDataDir: String) {
+        let fm = FileManager.default
+        let prodSettingsURL = URL(fileURLWithPath: prodDataDir, isDirectory: true)
+            .appendingPathComponent("settings.json")
+        guard let data = try? Data(contentsOf: prodSettingsURL),
+            var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return
+        }
+        json["launch_at_login"] = false
+        guard
+            let sanitized = try? JSONSerialization.data(
+                withJSONObject: json,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+        else {
+            return
+        }
+        let devDirURL = URL(fileURLWithPath: devDataDir, isDirectory: true)
+        try? fm.createDirectory(at: devDirURL, withIntermediateDirectories: true)
+        let devSettingsURL = devDirURL.appendingPathComponent("settings.json")
+        try? sanitized.write(to: devSettingsURL, options: .atomic)
+    }
+
     public func captureCurrent(provider: Provider, label: String, floorPercent: UInt8) async {
         guard let core else { return }
         setError(nil)
@@ -245,6 +287,7 @@ extension AppModel {
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
+        guard !isDevBuild else { return }
         do {
             try loginItem.setEnabled(enabled)
             applySettings(

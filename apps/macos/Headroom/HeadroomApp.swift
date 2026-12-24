@@ -18,7 +18,10 @@ struct HeadroomApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("Headroom Settings", id: Navigation.settingsID) {
+        Window(
+            model.isDevBuild ? "Headroom Dev Settings" : "Headroom Settings",
+            id: Navigation.settingsID
+        ) {
             SettingsView(model: model, updater: updater)
         }
         .windowResizability(.contentSize)

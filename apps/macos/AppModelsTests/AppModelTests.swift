@@ -251,3 +251,54 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     #expect(login.lastValue == true)
     #expect(model.snapshot.settings.launchAtLogin == true)
 }
+
+@MainActor
+@Test func devBuildNeverInstallsLoginItem() {
+    let core = FakeCore()
+    let login = FakeLoginItem()
+    let model = AppModel(
+        core: core,
+        notifications: FakeNotifications(),
+        loginItem: login,
+        isDevBuild: true,
+        startBackgroundTasks: false
+    )
+
+    model.setLaunchAtLogin(true)
+    #expect(login.lastValue == nil)
+    #expect(model.snapshot.settings.launchAtLogin == false)
+}
+
+@MainActor
+@Test func syncProdSettingsToDevCopiesSettingsAndForcesLaunchAtLoginFalse() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(
+        "headroom-dev-sync-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    defer { try? fm.removeItem(at: root) }
+
+    let prodDir = root.appendingPathComponent("Headroom", isDirectory: true)
+    let devDir = root.appendingPathComponent("Headroom Dev", isDirectory: true)
+    try fm.createDirectory(at: prodDir, withIntermediateDirectories: true)
+
+    let prodJSON: [String: Any] = [
+        "poll_interval_minutes": 10,
+        "pinned_providers": ["claude", "codex", "grok_build"],
+        "launch_at_login": true,
+        "restart_idle_rex_panes": false,
+    ]
+    let prodData = try JSONSerialization.data(withJSONObject: prodJSON)
+    try prodData.write(to: prodDir.appendingPathComponent("settings.json"))
+
+    AppModel.syncProdSettingsToDev(prodDataDir: prodDir.path, devDataDir: devDir.path)
+
+    let syncedData = try Data(contentsOf: devDir.appendingPathComponent("settings.json"))
+    let synced = try #require(
+        try JSONSerialization.jsonObject(with: syncedData) as? [String: Any]
+    )
+    #expect((synced["poll_interval_minutes"] as? Int) == 10)
+    #expect((synced["pinned_providers"] as? [String]) == ["claude", "codex", "grok_build"])
+    #expect((synced["restart_idle_rex_panes"] as? Bool) == false)
+    #expect((synced["launch_at_login"] as? Bool) == false)
+}

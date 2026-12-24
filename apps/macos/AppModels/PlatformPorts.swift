@@ -87,6 +87,24 @@ public struct ServiceManagementLoginItem: LoginItemControlling {
     }
 }
 
+/// Login-item controller for Headroom Dev builds: guarantees the dev app can
+/// never register itself as a macOS login item.
+public struct DisabledLoginItem: LoginItemControlling {
+    public init() {}
+
+    public func setEnabled(_ enabled: Bool) throws {
+        if !enabled {
+            try? SMAppService.mainApp.unregister()
+        }
+    }
+
+    public static func ensureUnregistered() {
+        if SMAppService.mainApp.status == .enabled {
+            try? SMAppService.mainApp.unregister()
+        }
+    }
+}
+
 /// Launches commands in the user's default terminal app:
 /// - Prefers Rex (`rex run`) whenever Rex is installed on this Mac (and focuses Rex.app).
 /// - Otherwise resolves macOS's default `public.unix-executable` terminal app (e.g., Ghostty,

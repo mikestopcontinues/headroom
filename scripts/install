@@ -84,7 +84,7 @@ sign_nested_sparkle() {
     fi
 }
 
-sign_identity="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application:|Apple Development:/ {print $2; exit}')"
+sign_identity="$(security find-identity -v -p codesigning | awk '/Developer ID Application:|Apple Development:/ {print $2; exit}')"
 if [[ -n "$sign_identity" ]]; then
     sign_nested_sparkle "$sign_identity"
     codesign --force --options runtime --timestamp=none --sign "$sign_identity" \

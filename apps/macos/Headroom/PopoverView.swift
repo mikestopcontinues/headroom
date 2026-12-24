@@ -108,6 +108,13 @@ struct PopoverView: View {
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .tracking(1.6)
                     .foregroundStyle(.white)
+
+                if model.isDevBuild {
+                    Text("DEV")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
@@ -141,7 +148,7 @@ struct PopoverView: View {
                 Image(systemName: "power")
             }
             .buttonStyle(.borderless)
-            .help("Quit Headroom")
+            .help(model.isDevBuild ? "Quit Headroom Dev" : "Quit Headroom")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

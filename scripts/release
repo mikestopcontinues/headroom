@@ -65,8 +65,8 @@ cp "$root/core/target/aarch64-apple-darwin/release/headroom" "$app/Contents/MacO
 chmod 755 "$app/Contents/MacOS/cli"
 
 # Sign with Developer ID Application if installed, else Apple Development, else ad-hoc.
-dev_id="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
-apple_dev="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $2; exit}')"
+dev_id="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application:/ {print $2; exit}')"
+apple_dev="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development:/ {print $2; exit}')"
 
 sign_nested_sparkle() {
     local identity="$1"

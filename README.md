@@ -35,10 +35,11 @@
 Installs `/Applications/Headroom.app` and links the bundled `headroom` CLI onto your `PATH`:
 
 ```bash
-brew install --cask --no-quarantine mikestopcontinues/tap/headroom
+brew install --cask mikestopcontinues/tap/headroom
+xattr -dr com.apple.quarantine /Applications/Headroom.app
 ```
 
-*(Requires macOS 15 Sequoia or later on Apple Silicon. Releases are currently ad-hoc signed; `--no-quarantine` skips Gatekeeper until Apple Developer ID notarization is enabled.)*
+*(Requires macOS 15 Sequoia or later on Apple Silicon. Releases are currently ad-hoc signed, so clearing quarantine once lets Gatekeeper open the app until Apple Developer ID notarization is enabled.)*
 
 ### Direct Download
 
@@ -52,6 +53,7 @@ Requires macOS 15+ (`arm64`), Xcode 16+, Rust `1.99+`, and `xcodegen` (`brew ins
 git clone https://github.com/mikestopcontinues/headroom.git
 cd headroom
 scripts/check      # Run Rust + Swift lints, tests, and Debug Xcode build
+scripts/dev        # Build & launch side-by-side /Applications/Headroom Dev.app (light-gray icons, inherits prod settings, no login item)
 scripts/install    # Build Release Headroom.app + embedded CLI symlink (~/.local/bin/headroom)
 ```
 
