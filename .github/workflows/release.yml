@@ -21,6 +21,9 @@ jobs:
     runs-on: macos-26
     env:
       REPO: ${{ github.repository }}
+      APPLE_ITEM: MSC - Apple Release Signing
+      TAP_ITEM: MSC - Homebrew Tap
+      SPARKLE_ITEM: Headroom - Sparkle
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -40,6 +43,41 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - name: Check 1Password secret availability
+        id: op_check
+        env:
+          OP_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          if [[ -n "$OP_TOKEN" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Load release secrets from 1Password (Cloud vault)
+        if: steps.op_check.outputs.enabled == 'true'
+        uses: 1Password/load-secrets-action@v5
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          APPLE_DEVELOPER_ID_CERT_P12: >-
+            op://Cloud/${{ env.APPLE_ITEM }}/cert_p12_b64
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: >-
+            op://Cloud/${{ env.APPLE_ITEM }}/cert_password
+          APPLE_TEAM_ID: >-
+            op://Cloud/${{ env.APPLE_ITEM }}/team_id
+          APPLE_NOTARY_APPLE_ID: >-
+            op://Cloud/${{ env.APPLE_ITEM }}/notary_apple_id
+          APPLE_NOTARY_APP_PASSWORD: >-
+            op://Cloud/${{ env.APPLE_ITEM }}/notary_app_password
+          HOMEBREW_TAP_TOKEN: >-
+            op://Cloud/${{ env.TAP_ITEM }}/token
+          HEADROOM_SPARKLE_PUBLIC_KEY: >-
+            op://Cloud/${{ env.SPARKLE_ITEM }}/public_key
+          SPARKLE_PRIVATE_ED_KEY: >-
+            op://Cloud/${{ env.SPARKLE_ITEM }}/private_key
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -55,37 +93,31 @@ jobs:
         run: brew install xcodegen
 
       - name: Import Developer ID certificate (if configured)
-        env:
-          CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
-          CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
         run: |
-          if [[ -z "$CERT_P12" ]]; then
-            echo "No Developer ID certificate secret set; skipping import."
+          if [[ -z "${APPLE_DEVELOPER_ID_CERT_P12:-}" ]]; then
+            echo "No Developer ID certificate loaded; skipping import."
             exit 0
           fi
           keychain="$RUNNER_TEMP/headroom-signing.keychain-db"
+          cert_file="$RUNNER_TEMP/cert.p12"
           keychain_pass="$(openssl rand -hex 24)"
           security create-keychain -p "$keychain_pass" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_pass" "$keychain"
-          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" \
-            -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          printf '%s' "$APPLE_DEVELOPER_ID_CERT_P12" \
+            | base64 --decode > "$cert_file"
+          security import "$cert_file" \
+            -P "${APPLE_DEVELOPER_ID_CERT_PASSWORD:-}" \
+            -A -t cert -f pkcs12 -k "$keychain"
           security set-key-partition-list \
             -S apple-tool:,apple: -k "$keychain_pass" "$keychain"
           security list-keychains -d user -s "$keychain"
-          rm -f "$RUNNER_TEMP/cert.p12"
+          rm -f "$cert_file"
 
       - name: Run full verification suite
         run: scripts/check
 
       - name: Build & package Release artifacts
-        env:
-          HEADROOM_SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
-          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
-          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: |
           scripts/release --version "${{ steps.meta.outputs.version }}"
 
@@ -124,17 +156,15 @@ jobs:
             "${files[@]}"
 
       - name: Update Homebrew tap Cask (if configured)
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          if [[ -z "$TAP_TOKEN" ]]; then
-            echo "No HOMEBREW_TAP_TOKEN secret set; skipping tap update."
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            echo "No HOMEBREW_TAP_TOKEN loaded; skipping tap update."
             exit 0
           fi
           ver="${{ steps.meta.outputs.version }}"
           zip_file="dist/Headroom-${ver}-arm64.zip"
           sha="$(shasum -a 256 "$zip_file" | awk '{print $1}')"
-          tap_url="https://x-access-token:${TAP_TOKEN}@github.com"
+          tap_url="https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com"
           tap_repo="${tap_url}/mikestopcontinues/homebrew-tap.git"
           git clone "$tap_repo" "$RUNNER_TEMP/tap"
           mkdir -p "$RUNNER_TEMP/tap/Casks"
