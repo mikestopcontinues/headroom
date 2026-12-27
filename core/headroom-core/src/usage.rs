@@ -6,6 +6,7 @@
 )]
 
 use std::process::Command;
+use std::sync::Once;
 use std::time::Duration;
 
 use fs_err as fs;
@@ -34,6 +35,14 @@ use crate::store::{
 const HTTP_TIMEOUT: Duration = Duration::from_secs(12);
 const RATE_LIMIT_BACKOFF_MINUTES: i64 = 15;
 
+static TLS_PROVIDER_INIT: Once = Once::new();
+
+fn ensure_tls_crypto_provider() {
+    TLS_PROVIDER_INIT.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}
+
 pub trait UsageFetcher: Send + Sync {
     fn fetch_account_usage(
         &self,
@@ -60,6 +69,7 @@ pub struct LiveUsageFetcher {
 
 impl Default for LiveUsageFetcher {
     fn default() -> Self {
+        ensure_tls_crypto_provider();
         let client = Client::builder()
             .timeout(HTTP_TIMEOUT)
             .user_agent("headroom/0.1.0")
@@ -1069,5 +1079,20 @@ mod tests {
         });
         let g_snap = parse_grok_usage_json(&grok, None, now, None);
         assert_eq!(g_snap.tightest_remaining_percent, Some(70.0));
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn installs_post_quantum_tls_crypto_provider() {
+        let _fetcher = LiveUsageFetcher::default();
+        let _fetcher_again = LiveUsageFetcher::default();
+
+        assert_eq!(
+            rustls::crypto::CryptoProvider::get_default()
+                .unwrap()
+                .kx_groups[0]
+                .name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
     }
 }
