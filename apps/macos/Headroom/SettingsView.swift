@@ -248,12 +248,7 @@ private struct AccountSettingsRow: View {
             }
             .buttonStyle(DestructiveIconButtonStyle())
             .accessibilityLabel("Remove \(account.label)")
-            .disabled(model.isDevBuild)
-            .help(
-                model.isDevBuild
-                    ? "Disabled in Headroom Dev to protect production Keychain slots"
-                    : "Remove account from vault"
-            )
+            .help("Remove account from vault")
             .confirmationDialog(
                 "Remove \(account.label)?",
                 isPresented: $isConfirmingDelete,

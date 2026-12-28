@@ -13,9 +13,8 @@ use serde_json::Value;
 use crate::error::{CoreError, CoreResult};
 use crate::model::Provider;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
-use crate::store::{
-    KeychainStore, StorePaths, atomic_write_bytes, remove_path_if_exists, vault_keychain_service,
-};
+use crate::store::{KeychainStore, StorePaths, atomic_write_bytes, remove_path_if_exists};
+use crate::vault::{read_slot_secret, write_slot_secret};
 
 pub struct GrokBuildAdapter;
 
@@ -66,8 +65,14 @@ impl ProviderAdapter for GrokBuildAdapter {
 
         let raw = fs::read_to_string(&auth_path)?;
         let meta = extract_grok_metadata(&raw);
-        let vault_service = vault_keychain_service(Provider::GrokBuild, slot_id);
-        keychain.set_generic(&vault_service, "auth_json", &raw)?;
+        write_slot_secret(
+            paths,
+            keychain,
+            Provider::GrokBuild,
+            slot_id,
+            "auth_json",
+            &raw,
+        )?;
 
         Ok(meta)
     }
@@ -78,8 +83,9 @@ impl ProviderAdapter for GrokBuildAdapter {
         keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::GrokBuild, slot_id);
-        if let Some(secret) = keychain.get_generic(&vault_service, "auth_json")? {
+        if let Some(secret) =
+            read_slot_secret(paths, keychain, Provider::GrokBuild, slot_id, "auth_json")?
+        {
             atomic_write_bytes(&grok_auth_path(paths), secret.as_bytes(), 0o600)?;
         }
         Ok(())
@@ -97,11 +103,9 @@ impl ProviderAdapter for GrokBuildAdapter {
     fn delete_slot(
         &self,
         paths: &StorePaths,
-        keychain: &dyn KeychainStore,
+        _keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::GrokBuild, slot_id);
-        keychain.delete_generic(&vault_service, "auth_json")?;
         remove_path_if_exists(&paths.slot_vault_dir(Provider::GrokBuild, slot_id))?;
         Ok(())
     }

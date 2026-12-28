@@ -9,6 +9,7 @@ pub mod resets;
 pub mod rex;
 pub mod store;
 pub mod usage;
+pub mod vault;
 
 uniffi::setup_scaffolding!();
 

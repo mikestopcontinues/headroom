@@ -231,7 +231,7 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
 }
 
 @MainActor
-@Test func devBuildNeverInstallsLoginItemOrDeletesProdSlots() {
+@Test func devBuildNeverInstallsLoginItem() {
     let core = FakeCore()
     let login = FakeLoginItem()
     let model = AppModel(
@@ -244,9 +244,6 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     model.setLaunchAtLogin(true)
     #expect(login.lastValue == nil)
     #expect(model.snapshot.settings.launchAtLogin == false)
-
-    model.deleteAccount(provider: .claude, accountId: "claude-personal")
-    #expect(core.deletedAccounts.isEmpty)
 }
 
 @MainActor

@@ -17,8 +17,8 @@ use crate::model::Provider;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
 use crate::store::{
     KeychainStore, StorePaths, atomic_write_bytes, copy_file_atomic, remove_path_if_exists,
-    vault_keychain_service,
 };
+use crate::vault::{read_slot_secret, write_slot_secret};
 
 pub const CODEX_DAEMON_PATTERN: &str = ".codex/packages/app-server-daemon/";
 
@@ -118,8 +118,7 @@ impl ProviderAdapter for CodexAdapter {
         if auth_path.exists() {
             let raw = fs::read_to_string(&auth_path)?;
             meta = extract_codex_metadata(&raw);
-            let vault_service = vault_keychain_service(Provider::Codex, slot_id);
-            keychain.set_generic(&vault_service, "auth_json", &raw)?;
+            write_slot_secret(paths, keychain, Provider::Codex, slot_id, "auth_json", &raw)?;
             captured_any = true;
         }
 
@@ -143,9 +142,10 @@ impl ProviderAdapter for CodexAdapter {
         keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::Codex, slot_id);
         let auth_path = codex_auth_path(paths);
-        if let Some(secret) = keychain.get_generic(&vault_service, "auth_json")? {
+        if let Some(secret) =
+            read_slot_secret(paths, keychain, Provider::Codex, slot_id, "auth_json")?
+        {
             atomic_write_bytes(&auth_path, secret.as_bytes(), 0o600)?;
         } else {
             remove_path_if_exists(&auth_path)?;
@@ -187,11 +187,9 @@ impl ProviderAdapter for CodexAdapter {
     fn delete_slot(
         &self,
         paths: &StorePaths,
-        keychain: &dyn KeychainStore,
+        _keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::Codex, slot_id);
-        keychain.delete_generic(&vault_service, "auth_json")?;
         remove_path_if_exists(&paths.slot_vault_dir(Provider::Codex, slot_id))?;
         Ok(())
     }

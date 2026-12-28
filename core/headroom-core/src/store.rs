@@ -23,6 +23,8 @@ use crate::error::{CoreError, CoreResult};
 use crate::model::{AppSettings, PersistedState, Provider};
 
 pub const STATE_SCHEMA_VERSION: u32 = 1;
+pub const VAULT_MASTER_KEY_SERVICE: &str = "headroom.vault.master-key";
+pub const VAULT_MASTER_KEY_ACCOUNT: &str = "master-key";
 const KEYCHAIN_STDIN_HEX_LIMIT: usize = 4032;
 
 /// Exclusive cross-process advisory file lock over `<data_dir>/.headroom.lock`.
@@ -244,17 +246,24 @@ pub trait KeychainStore: Send + Sync {
 }
 
 /// Keychain adapter for macOS.
-/// - For external CLI items (e.g. `"Claude Code-credentials"`), uses `/usr/bin/security -i` stdin
-///   with hex encoding (`-X`) when under 4KB to preserve external CLI ACLs without exposing secrets
-///   in process `argv`.
-/// - For `headroom.vault.*` items and any secret exceeding the stdin line limit, writes directly via
-///   macOS `Security.framework` (`SecItemAdd`/`SecItemUpdate`) so secrets NEVER appear in `argv`.
+/// - For external CLI items (e.g. `"Claude Code-credentials"` or `"gemini"`), uses
+///   `/usr/bin/security` stdin with hex encoding (`-X`) when under 4KB to preserve external CLI ACLs
+///   without exposing secrets in process `argv`.
+/// - For Headroom's single vault master key (`headroom.vault.master-key`), reads/writes directly via
+///   macOS `Security.framework` and caches the unlocked key in memory so Keychain is queried at
+///   most once per process lifetime.
 #[derive(Debug, Default)]
-pub struct MacOsKeychain;
+pub struct MacOsKeychain {
+    master_key_cache: Mutex<Option<String>>,
+}
 
 impl MacOsKeychain {
     fn is_own_vault_service(service: &str) -> bool {
-        service.starts_with("headroom.vault.")
+        service == VAULT_MASTER_KEY_SERVICE
+    }
+
+    fn is_master_key(service: &str, account: &str) -> bool {
+        service == VAULT_MASTER_KEY_SERVICE && account == VAULT_MASTER_KEY_ACCOUNT
     }
 
     fn decode_security_output(raw: &str) -> String {
@@ -307,6 +316,25 @@ impl MacOsKeychain {
 
 impl KeychainStore for MacOsKeychain {
     fn get_generic(&self, service: &str, account: &str) -> CoreResult<Option<String>> {
+        if Self::is_master_key(service, account) {
+            if let Some(cached) = self
+                .master_key_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+            {
+                return Ok(Some(cached));
+            }
+            let loaded = Self::get_via_framework(service, account)?;
+            if let Some(ref value) = loaded {
+                *self
+                    .master_key_cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value.clone());
+            }
+            return Ok(loaded);
+        }
+
         if Self::is_own_vault_service(service) {
             return Self::get_via_framework(service, account);
         }
@@ -334,7 +362,14 @@ impl KeychainStore for MacOsKeychain {
 
     fn set_generic(&self, service: &str, account: &str, secret: &str) -> CoreResult<()> {
         if Self::is_own_vault_service(service) {
-            return Self::set_via_framework(service, account, secret);
+            Self::set_via_framework(service, account, secret)?;
+            if Self::is_master_key(service, account) {
+                *self
+                    .master_key_cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(secret.to_owned());
+            }
+            return Ok(());
         }
 
         let hex_payload = hex::encode(secret.as_bytes());
@@ -385,6 +420,12 @@ impl KeychainStore for MacOsKeychain {
 
     fn delete_generic(&self, service: &str, account: &str) -> CoreResult<()> {
         if Self::is_own_vault_service(service) {
+            if Self::is_master_key(service, account) {
+                *self
+                    .master_key_cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            }
             return Self::delete_via_framework(service, account);
         }
 
@@ -438,10 +479,6 @@ impl KeychainStore for MemoryKeychain {
         guard.remove(&(service.to_owned(), account.to_owned()));
         Ok(())
     }
-}
-
-pub fn vault_keychain_service(provider: Provider, slot_id: &str) -> String {
-    format!("headroom.vault.{}.{slot_id}", provider.slug())
 }
 
 pub fn current_username() -> String {

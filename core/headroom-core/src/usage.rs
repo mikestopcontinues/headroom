@@ -32,9 +32,8 @@ use crate::resets::{
     CLAUDE_CODE_USER_AGENT, fetch_codex_reset_credits, fetch_grok_reset_credits,
     parse_claude_reset_credits, parse_codex_reset_credits, redeem_reset_for_account,
 };
-use crate::store::{
-    KeychainStore, StorePaths, atomic_write_bytes, current_username, vault_keychain_service,
-};
+use crate::store::{KeychainStore, StorePaths, atomic_write_bytes, current_username};
+use crate::vault::{read_slot_secret, slot_secret_path, write_slot_secret};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(12);
 const RATE_LIMIT_BACKOFF_MINUTES: i64 = 15;
@@ -149,10 +148,16 @@ impl LiveUsageFetcher {
         paths: &StorePaths,
         keychain: &dyn KeychainStore,
         account: &AccountRecord,
-        vault_service: &str,
         raw: &str,
     ) {
-        let _ = keychain.set_generic(vault_service, "oauth_credentials", raw);
+        let _ = write_slot_secret(
+            paths,
+            keychain,
+            Provider::Claude,
+            &account.id,
+            "oauth_credentials",
+            raw,
+        );
         if account.is_active {
             let _ = keychain.set_generic(&claude_keychain_service(), &current_username(), raw);
             let creds_file = claude_credentials_file_path(paths);
@@ -177,7 +182,6 @@ impl LiveUsageFetcher {
         account: &AccountRecord,
         now: Timestamp,
     ) -> UsageSnapshot {
-        let vault_service = vault_keychain_service(Provider::Claude, &account.id);
         let live_secret = if account.is_active {
             Self::read_live_claude_secret(paths, keychain)
         } else {
@@ -185,10 +189,15 @@ impl LiveUsageFetcher {
         };
         let from_live = live_secret.is_some();
         let secret = live_secret.or_else(|| {
-            keychain
-                .get_generic(&vault_service, "oauth_credentials")
-                .ok()
-                .flatten()
+            read_slot_secret(
+                paths,
+                keychain,
+                Provider::Claude,
+                &account.id,
+                "oauth_credentials",
+            )
+            .ok()
+            .flatten()
         });
 
         let Some(mut raw) = secret else {
@@ -220,7 +229,7 @@ impl LiveUsageFetcher {
         {
             access_token = fresh_token;
             raw = updated_raw;
-            Self::persist_claude_credentials(paths, keychain, account, &vault_service, &raw);
+            Self::persist_claude_credentials(paths, keychain, account, &raw);
         }
 
         let send_usage = |tok: &str| {
@@ -247,7 +256,14 @@ impl LiveUsageFetcher {
             {
                 access_token = latest_tok;
                 raw = latest_live;
-                let _ = keychain.set_generic(&vault_service, "oauth_credentials", &raw);
+                let _ = write_slot_secret(
+                    paths,
+                    keychain,
+                    Provider::Claude,
+                    &account.id,
+                    "oauth_credentials",
+                    &raw,
+                );
                 refreshed = true;
             }
             if !refreshed
@@ -256,7 +272,7 @@ impl LiveUsageFetcher {
             {
                 access_token = fresh_token;
                 raw = updated_raw;
-                Self::persist_claude_credentials(paths, keychain, account, &vault_service, &raw);
+                Self::persist_claude_credentials(paths, keychain, account, &raw);
                 refreshed = true;
             }
             if refreshed {
@@ -281,7 +297,14 @@ impl LiveUsageFetcher {
             }
             Ok(r) if r.status().is_success() => {
                 if from_live {
-                    let _ = keychain.set_generic(&vault_service, "oauth_credentials", &raw);
+                    let _ = write_slot_secret(
+                        paths,
+                        keychain,
+                        Provider::Claude,
+                        &account.id,
+                        "oauth_credentials",
+                        &raw,
+                    );
                 }
                 match r.json::<Value>() {
                     Ok(json) => {
@@ -323,10 +346,16 @@ impl LiveUsageFetcher {
         paths: &StorePaths,
         keychain: &dyn KeychainStore,
         account: &AccountRecord,
-        vault_service: &str,
         raw: &str,
     ) {
-        let _ = keychain.set_generic(vault_service, "auth_json", raw);
+        let _ = write_slot_secret(
+            paths,
+            keychain,
+            Provider::Codex,
+            &account.id,
+            "auth_json",
+            raw,
+        );
         if account.is_active {
             let _ = atomic_write_bytes(&codex_auth_path(paths), raw.as_bytes(), 0o600);
         }
@@ -339,7 +368,6 @@ impl LiveUsageFetcher {
         account: &AccountRecord,
         now: Timestamp,
     ) -> UsageSnapshot {
-        let vault_service = vault_keychain_service(Provider::Codex, &account.id);
         let live_secret = if account.is_active {
             fs::read_to_string(codex_auth_path(paths)).ok()
         } else {
@@ -347,8 +375,7 @@ impl LiveUsageFetcher {
         };
         let from_live = live_secret.is_some();
         let secret = live_secret.or_else(|| {
-            keychain
-                .get_generic(&vault_service, "auth_json")
+            read_slot_secret(paths, keychain, Provider::Codex, &account.id, "auth_json")
                 .ok()
                 .flatten()
         });
@@ -385,7 +412,7 @@ impl LiveUsageFetcher {
             if let Some((_, updated_acct_id)) = extract_codex_tokens(&raw) {
                 acct_id = updated_acct_id;
             }
-            Self::persist_codex_credentials(paths, keychain, account, &vault_service, &raw);
+            Self::persist_codex_credentials(paths, keychain, account, &raw);
         }
 
         let send_usage = |tok: &str, aid: Option<&str>| {
@@ -415,7 +442,14 @@ impl LiveUsageFetcher {
                 token = latest_tok;
                 acct_id = latest_aid;
                 raw = latest_live;
-                let _ = keychain.set_generic(&vault_service, "auth_json", &raw);
+                let _ = write_slot_secret(
+                    paths,
+                    keychain,
+                    Provider::Codex,
+                    &account.id,
+                    "auth_json",
+                    &raw,
+                );
                 refreshed = true;
             }
             if !refreshed
@@ -427,7 +461,7 @@ impl LiveUsageFetcher {
                 if let Some((_, updated_acct_id)) = extract_codex_tokens(&raw) {
                     acct_id = updated_acct_id;
                 }
-                Self::persist_codex_credentials(paths, keychain, account, &vault_service, &raw);
+                Self::persist_codex_credentials(paths, keychain, account, &raw);
                 refreshed = true;
             }
             if refreshed {
@@ -452,7 +486,14 @@ impl LiveUsageFetcher {
             }
             Ok(r) if r.status().is_success() => {
                 if from_live {
-                    let _ = keychain.set_generic(&vault_service, "auth_json", &raw);
+                    let _ = write_slot_secret(
+                        paths,
+                        keychain,
+                        Provider::Codex,
+                        &account.id,
+                        "auth_json",
+                        &raw,
+                    );
                 }
                 match r.json::<Value>() {
                     Ok(json) => {
@@ -498,6 +539,7 @@ impl LiveUsageFetcher {
     }
 
     fn fetch_antigravity(
+        paths: &StorePaths,
         keychain: &dyn KeychainStore,
         account: &AccountRecord,
         now: Timestamp,
@@ -513,20 +555,32 @@ impl LiveUsageFetcher {
             );
         };
 
-        let vault_service = vault_keychain_service(Provider::Antigravity, &account.id);
-
         if account.is_active {
             let output = Command::new(agy_bin)
                 .args(["--no-server", "usage", "--json"])
                 .output();
             return match output {
                 Ok(out) if out.status.success() => {
-                    // Keep the active slot's vault copy warm with any token refresh performed by `agy`.
-                    if let Ok(Some(live_cred)) = keychain
-                        .get_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)
+                    // Seed the encrypted vault on first poll if missing without touching Keychain
+                    // on every subsequent poll (switch/capture already refreshes the vault copy).
+                    if !slot_secret_path(
+                        paths,
+                        Provider::Antigravity,
+                        &account.id,
+                        "unified_credentials",
+                    )
+                    .is_file()
+                        && let Ok(Some(live_cred)) = keychain
+                            .get_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)
                     {
-                        let _ =
-                            keychain.set_generic(&vault_service, "unified_credentials", &live_cred);
+                        let _ = write_slot_secret(
+                            paths,
+                            keychain,
+                            Provider::Antigravity,
+                            &account.id,
+                            "unified_credentials",
+                            &live_cred,
+                        );
                     }
                     let stdout = String::from_utf8_lossy(&out.stdout);
                     match parse_agy_usage_json(&stdout, now, account.manual_reset_at_iso.as_deref())
@@ -566,12 +620,16 @@ impl LiveUsageFetcher {
 
         // Parked Antigravity slot: run `agy --no-server usage --json` against an isolated temp
         // HOME using `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so we never touch the live Keychain or
-        // active Antigravity session, and persist any OAuth token refresh back into our vault.
-        let Some(stored_secret) = keychain
-            .get_generic(&vault_service, "unified_credentials")
-            .ok()
-            .flatten()
-        else {
+        // active Antigravity session, and persist any OAuth token refresh back into our encrypted vault.
+        let Some(stored_secret) = read_slot_secret(
+            paths,
+            keychain,
+            Provider::Antigravity,
+            &account.id,
+            "unified_credentials",
+        )
+        .ok()
+        .flatten() else {
             return Self::preserve_with_error(
                 &account.usage,
                 UsageStatus::Unavailable,
@@ -628,7 +686,7 @@ impl LiveUsageFetcher {
             .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
             .output();
 
-        // Persist refreshed OAuth credentials back into the vault if `agy` rotated/renewed them.
+        // Persist refreshed OAuth credentials back into the encrypted vault if `agy` rotated/renewed them.
         if let Ok(updated_bytes) = fs::read(&token_path)
             && updated_bytes != decoded_json
             && serde_json::from_slice::<Value>(&updated_bytes)
@@ -637,7 +695,14 @@ impl LiveUsageFetcher {
                 .is_some()
         {
             let reencoded = encode_antigravity_keyring_payload(&updated_bytes, was_prefixed);
-            let _ = keychain.set_generic(&vault_service, "unified_credentials", &reencoded);
+            let _ = write_slot_secret(
+                paths,
+                keychain,
+                Provider::Antigravity,
+                &account.id,
+                "unified_credentials",
+                &reencoded,
+            );
         }
 
         match output {
@@ -684,7 +749,6 @@ impl LiveUsageFetcher {
         account: &AccountRecord,
         now: Timestamp,
     ) -> UsageSnapshot {
-        let vault_service = vault_keychain_service(Provider::GrokBuild, &account.id);
         let live_secret = if account.is_active {
             fs::read_to_string(grok_auth_path(paths)).ok()
         } else {
@@ -692,10 +756,15 @@ impl LiveUsageFetcher {
         };
         let from_live = live_secret.is_some();
         let secret = live_secret.or_else(|| {
-            keychain
-                .get_generic(&vault_service, "auth_json")
-                .ok()
-                .flatten()
+            read_slot_secret(
+                paths,
+                keychain,
+                Provider::GrokBuild,
+                &account.id,
+                "auth_json",
+            )
+            .ok()
+            .flatten()
         });
 
         let Some(mut raw) = secret else {
@@ -727,7 +796,14 @@ impl LiveUsageFetcher {
         {
             token = fresh_token;
             raw = updated_raw;
-            let _ = keychain.set_generic(&vault_service, "auth_json", &raw);
+            let _ = write_slot_secret(
+                paths,
+                keychain,
+                Provider::GrokBuild,
+                &account.id,
+                "auth_json",
+                &raw,
+            );
             if account.is_active {
                 let _ = atomic_write_bytes(&grok_auth_path(paths), raw.as_bytes(), 0o600);
             }
@@ -747,7 +823,14 @@ impl LiveUsageFetcher {
         {
             token = fresh_token;
             raw = updated_raw;
-            let _ = keychain.set_generic(&vault_service, "auth_json", &raw);
+            let _ = write_slot_secret(
+                paths,
+                keychain,
+                Provider::GrokBuild,
+                &account.id,
+                "auth_json",
+                &raw,
+            );
             if account.is_active {
                 let _ = atomic_write_bytes(&grok_auth_path(paths), raw.as_bytes(), 0o600);
             }
@@ -775,7 +858,14 @@ impl LiveUsageFetcher {
             }
             Ok(r) if r.status().is_success() => {
                 if from_live {
-                    let _ = keychain.set_generic(&vault_service, "auth_json", &raw);
+                    let _ = write_slot_secret(
+                        paths,
+                        keychain,
+                        Provider::GrokBuild,
+                        &account.id,
+                        "auth_json",
+                        &raw,
+                    );
                 }
                 match r.json::<Value>() {
                     Ok(credits_json) => {
@@ -855,7 +945,7 @@ impl UsageFetcher for LiveUsageFetcher {
         match account.provider {
             Provider::Claude => self.fetch_claude(paths, keychain, account, now),
             Provider::Codex => self.fetch_codex(paths, keychain, account, now),
-            Provider::Antigravity => Self::fetch_antigravity(keychain, account, now),
+            Provider::Antigravity => Self::fetch_antigravity(paths, keychain, account, now),
             Provider::GrokBuild => self.fetch_grok_build(paths, keychain, account, now),
         }
     }

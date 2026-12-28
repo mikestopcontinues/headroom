@@ -56,7 +56,7 @@ impl HeadroomCore {
         let paths = StorePaths::default_for_current_user()?;
         Self::with_deps(
             paths,
-            Arc::new(MacOsKeychain),
+            Arc::new(MacOsKeychain::default()),
             Arc::new(MacOsProcessController),
             Arc::new(CliRexController),
             Arc::new(LiveUsageFetcher::default()),
@@ -315,7 +315,7 @@ impl HeadroomCore {
         let paths = StorePaths::new(PathBuf::from(data_dir), home_dir);
         Self::with_deps(
             paths,
-            Arc::new(MacOsKeychain),
+            Arc::new(MacOsKeychain::default()),
             Arc::new(MacOsProcessController),
             Arc::new(CliRexController),
             Arc::new(LiveUsageFetcher::default()),

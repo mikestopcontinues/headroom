@@ -17,8 +17,9 @@ use crate::model::Provider;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
 use crate::store::{
     KeychainStore, StorePaths, atomic_write_bytes, copy_file_atomic, current_username,
-    remove_path_if_exists, replace_dir_atomic, vault_keychain_service,
+    remove_path_if_exists, replace_dir_atomic,
 };
+use crate::vault::{read_slot_secret, write_slot_secret};
 
 pub const CLAUDE_DESKTOP_LOGIN_KEYS: [&str; 5] = [
     "oauth:tokenCache",
@@ -240,20 +241,32 @@ impl ProviderAdapter for ClaudeAdapter {
             }
         }
 
-        // 2. Capture CLI Keychain credentials (or .credentials.json fallback)
+        // 2. Capture CLI Keychain credentials (or .credentials.json fallback) into encrypted vault
         let kc_service = claude_keychain_service();
         let kc_account = current_username();
         let live_creds = keychain.get_generic(&kc_service, &kc_account)?;
         if let Some(secret) = live_creds {
-            let vault_service = vault_keychain_service(Provider::Claude, slot_id);
-            keychain.set_generic(&vault_service, "oauth_credentials", &secret)?;
+            write_slot_secret(
+                paths,
+                keychain,
+                Provider::Claude,
+                slot_id,
+                "oauth_credentials",
+                &secret,
+            )?;
             captured_any = true;
         } else {
             let creds_file = claude_credentials_file_path(paths);
             if creds_file.exists() {
                 let raw = fs::read_to_string(&creds_file)?;
-                let vault_service = vault_keychain_service(Provider::Claude, slot_id);
-                keychain.set_generic(&vault_service, "oauth_credentials", &raw)?;
+                write_slot_secret(
+                    paths,
+                    keychain,
+                    Provider::Claude,
+                    slot_id,
+                    "oauth_credentials",
+                    &raw,
+                )?;
                 captured_any = true;
             }
         }
@@ -290,11 +303,16 @@ impl ProviderAdapter for ClaudeAdapter {
         let slot_dir = paths.slot_vault_dir(Provider::Claude, slot_id);
 
         // 1. Restore (or clear if absent) CLI Keychain credentials
-        let vault_service = vault_keychain_service(Provider::Claude, slot_id);
         let kc_service = claude_keychain_service();
         let kc_account = current_username();
         let creds_file = claude_credentials_file_path(paths);
-        if let Some(secret) = keychain.get_generic(&vault_service, "oauth_credentials")? {
+        if let Some(secret) = read_slot_secret(
+            paths,
+            keychain,
+            Provider::Claude,
+            slot_id,
+            "oauth_credentials",
+        )? {
             keychain.set_generic(&kc_service, &kc_account, &secret)?;
             if creds_file.exists() {
                 atomic_write_bytes(&creds_file, secret.as_bytes(), 0o600)?;
@@ -369,11 +387,9 @@ impl ProviderAdapter for ClaudeAdapter {
     fn delete_slot(
         &self,
         paths: &StorePaths,
-        keychain: &dyn KeychainStore,
+        _keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::Claude, slot_id);
-        keychain.delete_generic(&vault_service, "oauth_credentials")?;
         remove_path_if_exists(&paths.slot_vault_dir(Provider::Claude, slot_id))?;
         Ok(())
     }

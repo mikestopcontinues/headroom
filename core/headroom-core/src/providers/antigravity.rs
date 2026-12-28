@@ -17,8 +17,9 @@ use crate::process::resolve_cli_binary;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
 use crate::store::{
     KeychainStore, StorePaths, atomic_write_bytes, copy_file_atomic, remove_path_if_exists,
-    replace_dir_atomic, vault_keychain_service,
+    replace_dir_atomic,
 };
+use crate::vault::{read_slot_secret, write_slot_secret};
 
 pub const ANTIGRAVITY_KEYCHAIN_SERVICE: &str = "gemini";
 pub const ANTIGRAVITY_KEYCHAIN_ACCOUNT: &str = "antigravity-unified";
@@ -68,12 +69,18 @@ impl ProviderAdapter for AntigravityAdapter {
         let mut captured_any = false;
         let mut meta = CapturedMetadata::default();
 
-        // Capture shared Antigravity unified Keychain credential (used by both agy CLI and Antigravity.app).
+        // Capture shared Antigravity unified Keychain credential into encrypted vault.
         if let Some(secret) =
             keychain.get_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?
         {
-            let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
-            keychain.set_generic(&vault_service, "unified_credentials", &secret)?;
+            write_slot_secret(
+                paths,
+                keychain,
+                Provider::Antigravity,
+                slot_id,
+                "unified_credentials",
+                &secret,
+            )?;
             captured_any = true;
         }
 
@@ -139,9 +146,14 @@ impl ProviderAdapter for AntigravityAdapter {
         keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
         let session_marker = antigravity_unified_session_path(paths);
-        if let Some(secret) = keychain.get_generic(&vault_service, "unified_credentials")? {
+        if let Some(secret) = read_slot_secret(
+            paths,
+            keychain,
+            Provider::Antigravity,
+            slot_id,
+            "unified_credentials",
+        )? {
             keychain.set_generic(
                 ANTIGRAVITY_KEYCHAIN_SERVICE,
                 ANTIGRAVITY_KEYCHAIN_ACCOUNT,
@@ -207,11 +219,9 @@ impl ProviderAdapter for AntigravityAdapter {
     fn delete_slot(
         &self,
         paths: &StorePaths,
-        keychain: &dyn KeychainStore,
+        _keychain: &dyn KeychainStore,
         slot_id: &str,
     ) -> CoreResult<()> {
-        let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
-        keychain.delete_generic(&vault_service, "unified_credentials")?;
         remove_path_if_exists(&paths.slot_vault_dir(Provider::Antigravity, slot_id))?;
         Ok(())
     }

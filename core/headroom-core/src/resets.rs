@@ -16,7 +16,8 @@ use crate::model::{AccountRecord, Provider, ResetCredit, ResetOutcome};
 use crate::providers::claude::{claude_config_path, claude_keychain_service};
 use crate::providers::codex::codex_auth_path;
 use crate::providers::grok_build::grok_auth_path;
-use crate::store::{KeychainStore, StorePaths, current_username, vault_keychain_service};
+use crate::store::{KeychainStore, StorePaths, current_username};
+use crate::vault::read_slot_secret;
 
 pub const CLAUDE_CODE_USER_AGENT: &str = "claude-code/2.1.322";
 
@@ -276,7 +277,6 @@ fn redeem_codex_reset(
     account: &AccountRecord,
     credit_id: Option<&str>,
 ) -> CoreResult<ResetOutcome> {
-    let vault_service = vault_keychain_service(Provider::Codex, &account.id);
     let live_secret = if account.is_active {
         fs::read_to_string(codex_auth_path(paths)).ok()
     } else {
@@ -284,8 +284,7 @@ fn redeem_codex_reset(
     };
     let raw = live_secret
         .or_else(|| {
-            keychain
-                .get_generic(&vault_service, "auth_json")
+            read_slot_secret(paths, keychain, Provider::Codex, &account.id, "auth_json")
                 .ok()
                 .flatten()
         })
@@ -369,7 +368,6 @@ fn redeem_claude_reset(
     account: &AccountRecord,
     credit_id: Option<&str>,
 ) -> CoreResult<ResetOutcome> {
-    let vault_service = vault_keychain_service(Provider::Claude, &account.id);
     let live_secret = if account.is_active {
         keychain
             .get_generic(&claude_keychain_service(), &current_username())
@@ -380,10 +378,15 @@ fn redeem_claude_reset(
     };
     let raw = live_secret
         .or_else(|| {
-            keychain
-                .get_generic(&vault_service, "oauth_credentials")
-                .ok()
-                .flatten()
+            read_slot_secret(
+                paths,
+                keychain,
+                Provider::Claude,
+                &account.id,
+                "oauth_credentials",
+            )
+            .ok()
+            .flatten()
         })
         .ok_or_else(|| CoreError::Usage {
             message: "No Claude OAuth credentials available to redeem reset".to_owned(),
@@ -507,7 +510,6 @@ fn redeem_grok_reset(
     account: &AccountRecord,
     credit_id: Option<&str>,
 ) -> CoreResult<ResetOutcome> {
-    let vault_service = vault_keychain_service(Provider::GrokBuild, &account.id);
     let live_secret = if account.is_active {
         fs::read_to_string(grok_auth_path(paths)).ok()
     } else {
@@ -515,10 +517,15 @@ fn redeem_grok_reset(
     };
     let raw = live_secret
         .or_else(|| {
-            keychain
-                .get_generic(&vault_service, "auth_json")
-                .ok()
-                .flatten()
+            read_slot_secret(
+                paths,
+                keychain,
+                Provider::GrokBuild,
+                &account.id,
+                "auth_json",
+            )
+            .ok()
+            .flatten()
         })
         .ok_or_else(|| CoreError::Usage {
             message: "No Grok credentials available to redeem reset".to_owned(),

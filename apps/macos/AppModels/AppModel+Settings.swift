@@ -127,12 +127,6 @@ extension AppModel {
     }
 
     public func deleteAccount(provider: Provider, accountId: String) {
-        guard !isDevBuild else {
-            setBanner(
-                "Account deletion is disabled in Headroom Dev to protect production Keychain slots."
-            )
-            return
-        }
         guard let core else { return }
         Task {
             do {

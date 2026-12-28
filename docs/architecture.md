@@ -30,7 +30,7 @@ Headroom is a native SwiftUI macOS menu bar utility (`LSUIElement`) backed by a 
 - **`store.rs`**:
   - Cross-process advisory `File::lock()` on `<data_dir>/.headroom.lock` with fresh disk reloads per transaction so `Headroom.app` and `headroom` CLI never clobber each other.
   - Atomic JSON writes (`write temp -> fsync -> rename`) for `state.json` and `settings.json` inside `~/Library/Application Support/Headroom` (Release), `~/Library/Application Support/Headroom Dev` (Debug), or `HEADROOM_DATA_DIR`.
-  - Parked OAuth secrets stored in macOS Keychain via `Security.framework` under `headroom.vault.<provider>.<slot_id>` (zero secrets in process `argv` or logs).
+  - Parked OAuth secrets are encrypted at rest (`AES-256-GCM-SIV` with slot/provider-bound AAD via `aws-lc-rs`, `chmod 600` `.enc` files inside `chmod 700` `<data_dir>/vault/<provider>/<slot_id>/`) unlocked by a single 256-bit master key stored in macOS Keychain (`headroom.vault.master-key`) and cached in memory per process (zero secrets in process `argv` or logs).
   - Targeted Electron session files stored in a `chmod 700` vault directory (`<data_dir>/vault/<provider>/<slot_id>/`) using staged atomic directory replacement (`replace_dir_atomic`).
 - **`providers/`**:
   - **Claude**: Swaps `~/.claude.json["oauthAccount"]`, Keychain `"Claude Code-credentials"` (and NFC-hashed `CLAUDE_CONFIG_DIR` variant), and targeted `Claude.app` files (`config.json` 5 login keys, `Cookies`, `Cookies-journal`, `cowork-enabled-cli-ops.json`, `IndexedDB/`). Leaves `Local Storage` shared.

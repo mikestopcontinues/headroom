@@ -26,8 +26,9 @@ use crate::providers::codex::extract_codex_metadata;
 use crate::quota::{next_reset_iso_at, tightest_remaining_at};
 use crate::store::{
     KeychainStore, StorePaths, atomic_write_bytes, copy_file_atomic, current_username,
-    replace_dir_atomic, vault_keychain_service,
+    replace_dir_atomic,
 };
+use crate::vault::write_slot_secret;
 
 #[derive(Debug, Deserialize)]
 struct CswapSequence {
@@ -244,8 +245,14 @@ fn import_cswap(
         if is_active {
             let live_service = claude_keychain_service();
             if let Ok(Some(secret)) = keychain.get_generic(&live_service, &current_username()) {
-                let vault_service = vault_keychain_service(Provider::Claude, &slot_id);
-                keychain.set_generic(&vault_service, "oauth_credentials", &secret)?;
+                write_slot_secret(
+                    paths,
+                    keychain,
+                    Provider::Claude,
+                    &slot_id,
+                    "oauth_credentials",
+                    &secret,
+                )?;
                 creds_imported = true;
             }
         }
@@ -259,8 +266,14 @@ fn import_cswap(
                 && let Ok(text) = fs::read_to_string(&cred_src)
                 && text.trim_start().starts_with('{')
             {
-                let vault_service = vault_keychain_service(Provider::Claude, &slot_id);
-                keychain.set_generic(&vault_service, "oauth_credentials", &text)?;
+                write_slot_secret(
+                    paths,
+                    keychain,
+                    Provider::Claude,
+                    &slot_id,
+                    "oauth_credentials",
+                    &text,
+                )?;
                 creds_imported = true;
             }
         }
@@ -471,8 +484,14 @@ fn import_codex_auth(
         let auth_raw = fs::read_to_string(&auth_path)?;
         let meta = extract_codex_metadata(&auth_raw);
         let slot_id = make_unique_slot_id(&state.accounts, Provider::Codex, &label);
-        let vault_service = vault_keychain_service(Provider::Codex, &slot_id);
-        keychain.set_generic(&vault_service, "auth_json", &auth_raw)?;
+        write_slot_secret(
+            paths,
+            keychain,
+            Provider::Codex,
+            &slot_id,
+            "auth_json",
+            &auth_raw,
+        )?;
 
         let mut windows = Vec::new();
         if let Some(last) = &acct.last_usage {

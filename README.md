@@ -22,7 +22,7 @@
 - **Live parked-account polling & automatic token refresh:** Refreshes OAuth tokens automatically across Claude, Codex, Grok Build, and parked Antigravity slots (using isolated file token storage for parked `agy` accounts without touching the live Keychain).
 - **Banked rate-limit resets (`Reset (N)`):** Detects and redeems available banked rate-limit reset credits on Codex, Claude, and Grok Build directly from the popover or CLI.
 - **Zero-revocation enrollment (`+` / `headroom add`):** Parks your active account safely, clears only local credentials without calling server-side logout/revocation, runs the official login flow in your default terminal, and auto-captures the new account.
-- **Private & local-first:** Parked OAuth secrets live in macOS Keychain via `Security.framework`, targeted Electron session files live in a `chmod 700` vault, and no browser cookies are ever read.
+- **Private & local-first:** Parked OAuth secrets are encrypted at rest (`AES-256-GCM-SIV`) inside a `chmod 700` vault unlocked by a single 256-bit master key in macOS Keychain, targeted Electron session files stay local, and no browser cookies are ever read.
 
 ## Supported Providers
 
