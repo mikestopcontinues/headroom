@@ -68,6 +68,11 @@ sign_nested_sparkle() {
 sign_identity="$(security find-identity -v -p codesigning | awk '/Developer ID Application:|Apple Development:/ {print $2; exit}')"
 if [[ -n "$sign_identity" ]]; then
     sign_nested_sparkle "$sign_identity"
+    for dylib in "$staging/Contents/MacOS/"*.dylib; do
+        if [[ -e "$dylib" ]]; then
+            codesign --force --options runtime --timestamp=none --sign "$sign_identity" "$dylib"
+        fi
+    done
     codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
         --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
         "$staging"
