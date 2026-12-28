@@ -313,6 +313,8 @@ private struct AccountRowView: View {
     private static let indicatorSpacing: CGFloat = 6
     private static let contentIndent: CGFloat = indicatorWidth + indicatorSpacing
 
+    @Environment(\.colorScheme) private var colorScheme
+
     let account: AccountView
     let cautionThreshold: UInt8
     let lowThreshold: UInt8
@@ -332,15 +334,22 @@ private struct AccountRowView: View {
                     HStack(spacing: Self.indicatorSpacing) {
                         Group {
                             if account.isActive {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.background, .primary)
+                                ZStack {
+                                    Circle()
+                                        .fill(colorScheme == .dark ? Color.white : Color.primary)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundStyle(
+                                            colorScheme == .dark ? Color.black : Color.white
+                                        )
+                                }
+                                .frame(width: 13, height: 13)
                             } else {
-                                Image(systemName: "circle")
-                                    .foregroundStyle(.secondary)
+                                Circle()
+                                    .stroke(Color.secondary, lineWidth: 1.25)
+                                    .frame(width: 12, height: 12)
                             }
                         }
-                        .font(.system(size: 12))
                         .frame(width: Self.indicatorWidth, alignment: .center)
 
                         Text(account.label)
