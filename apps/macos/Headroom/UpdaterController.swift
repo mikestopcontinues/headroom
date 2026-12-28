@@ -59,11 +59,12 @@ final class UpdaterController {
         spuController?.checkForUpdates(nil)
     }
 
-    var versionDisplayString: String {
-        let short =
-            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    var shortVersionString: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             ?? "0.1.0"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "Version \(short) (\(build))"
+    }
+
+    var versionDisplayString: String {
+        "Version \(shortVersionString)"
     }
 }

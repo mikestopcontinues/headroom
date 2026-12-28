@@ -6,6 +6,12 @@ import SwiftUI
 struct PopoverView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var sectionDividerOpacity: Double {
+        colorSchemeContrast == .increased ? 0.42 : 0.20
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,8 +35,8 @@ struct PopoverView: View {
                         card in
                         if index > 0 {
                             Rectangle()
-                                .fill(.primary.opacity(0.24))
-                                .frame(height: 1.5)
+                                .fill(Color.primary.opacity(sectionDividerOpacity))
+                                .frame(height: 1)
                         }
 
                         ProviderSectionView(
@@ -46,6 +52,11 @@ struct PopoverView: View {
                                         accountId: acct.id,
                                         accountLabel: acct.label
                                     )
+                                }
+                            },
+                            onRefreshProvider: {
+                                Task {
+                                    await model.refreshUsage(provider: card.provider, force: true)
                                 }
                             },
                             onRedeemReset: { acct, creditId in
@@ -72,8 +83,17 @@ struct PopoverView: View {
             if let warningText = activeWarningMessage {
                 Divider()
                 warningFooter(text: warningText, isError: model.lastErrorMessage != nil)
+                    .transition(.opacity)
             }
         }
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.15),
+            value: activeWarningMessage != nil
+        )
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.15),
+            value: model.pendingForceQuit != nil
+        )
         .frame(width: 380)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
@@ -100,7 +120,7 @@ struct PopoverView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             HStack(spacing: 7) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
@@ -130,12 +150,16 @@ struct PopoverView: View {
                 if model.isRefreshing {
                     ProgressView()
                         .controlSize(.small)
+                        .scaleEffect(0.68)
                 } else {
                     Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
                 }
             }
-            .buttonStyle(.borderless)
-            .help("Refresh usage now")
+            .buttonStyle(HoverIconButtonStyle())
+            .accessibilityLabel("Refresh usage")
+            .help("Refresh usage now (⌘R)")
+            .keyboardShortcut("r", modifiers: .command)
             .disabled(model.isRefreshing)
 
             Button {
@@ -143,20 +167,25 @@ struct PopoverView: View {
                 NSApp.activate(ignoringOtherApps: true)
             } label: {
                 Image(systemName: "gearshape")
+                    .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(.borderless)
-            .help("Settings")
+            .buttonStyle(HoverIconButtonStyle())
+            .accessibilityLabel("Settings")
+            .help("Settings (⌘,)")
+            .keyboardShortcut(",", modifiers: .command)
 
             Button {
                 NSApplication.shared.terminate(nil)
             } label: {
                 Image(systemName: "power")
+                    .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(.borderless)
-            .help(model.isDevBuild ? "Quit Headroom Dev" : "Quit Headroom")
+            .buttonStyle(HoverIconButtonStyle())
+            .accessibilityLabel(model.isDevBuild ? "Quit Headroom Dev" : "Quit Headroom")
+            .help(model.isDevBuild ? "Quit Headroom Dev (⌘Q)" : "Quit Headroom (⌘Q)")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
     }
 
     private func warningFooter(text: String, isError: Bool) -> some View {
@@ -166,11 +195,11 @@ struct PopoverView: View {
                     ? "exclamationmark.triangle.fill" : "info.circle.fill"
             )
             .font(.caption)
-            .foregroundStyle(isError ? .red : .orange)
+            .foregroundStyle(isError ? Color.red : Color.orange)
 
             Text(text)
                 .font(.caption)
-                .foregroundStyle(isError ? .red : .primary.opacity(0.88))
+                .foregroundStyle(isError ? Color.red : Color.primary.opacity(0.88))
                 .lineLimit(2)
 
             Spacer(minLength: 4)
@@ -179,10 +208,11 @@ struct PopoverView: View {
                 model.dismissMessages()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2)
-                    .foregroundStyle(.primary.opacity(0.7))
+                    .font(.system(size: 10, weight: .semibold))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(HoverIconButtonStyle(size: 18))
+            .accessibilityLabel("Dismiss message")
+            .help("Dismiss")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -201,7 +231,7 @@ struct PopoverView: View {
                 "\(pending.actionDescription) aborted safely. Close open dialogs or force quit."
             )
             .font(.caption)
-            .foregroundStyle(.primary.opacity(0.8))
+            .foregroundStyle(Color.primary.opacity(0.82))
 
             HStack {
                 Button("Cancel") {
@@ -227,7 +257,7 @@ struct PopoverView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Busy Rex CLI Panes (\(panes.count))")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.8))
+                .foregroundStyle(Color.primary.opacity(0.82))
 
             ForEach(panes, id: \.blockId) { pane in
                 HStack(spacing: 8) {
@@ -254,6 +284,7 @@ private struct ProviderSectionView: View {
     let now: Date
     let isBusy: Bool
     let onSwitch: (AccountView) -> Void
+    let onRefreshProvider: () -> Void
     let onRedeemReset: (AccountView, String?) -> Void
     let onAddAccount: () -> Void
 
@@ -269,12 +300,10 @@ private struct ProviderSectionView: View {
 
                 Button(action: onAddAccount) {
                     Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.75))
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(HoverIconButtonStyle(size: 22))
+                .accessibilityLabel("Add \(Presentation.providerName(card.provider)) account")
                 .help("Park current account and sign in to a new one")
                 .disabled(isBusy)
             }
@@ -283,28 +312,46 @@ private struct ProviderSectionView: View {
                 HStack {
                     Text("No accounts enrolled")
                         .font(.caption)
-                        .foregroundStyle(.primary.opacity(0.75))
+                        .foregroundStyle(Color.primary.opacity(0.75))
                     Spacer()
                     Button("Add Account", action: onAddAccount)
                         .controlSize(.mini)
                         .disabled(isBusy)
                 }
             } else {
+                let labelWidth = Self.meterLabelWidth(for: card)
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(card.accounts, id: \.id) { acct in
                         AccountRowView(
                             account: acct,
                             cautionThreshold: cautionThreshold,
                             lowThreshold: lowThreshold,
+                            labelWidth: labelWidth,
                             now: now,
                             isBusy: isBusy,
                             onSelect: { onSwitch(acct) },
+                            onRefreshProvider: onRefreshProvider,
                             onRedeemReset: { creditId in onRedeemReset(acct, creditId) }
                         )
                     }
                 }
             }
         }
+    }
+
+    private static func meterLabelWidth(for card: ProviderCard) -> CGFloat {
+        let maxChars =
+            card.accounts
+            .flatMap { $0.usage.windows }
+            .map { Presentation.shortWindowLabel(for: $0).count }
+            .max() ?? 2
+        if maxChars <= 2 {
+            return 20
+        }
+        if maxChars <= 5 {
+            return 34
+        }
+        return 40
     }
 }
 
@@ -314,20 +361,25 @@ private struct AccountRowView: View {
     private static let contentIndent: CGFloat = indicatorWidth + indicatorSpacing
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSelectHovered = false
 
     let account: AccountView
     let cautionThreshold: UInt8
     let lowThreshold: UInt8
+    let labelWidth: CGFloat
     let now: Date
     let isBusy: Bool
     let onSelect: () -> Void
+    let onRefreshProvider: () -> Void
     let onRedeemReset: (String?) -> Void
 
     var body: some View {
+        let canSelect = !account.isActive && !isBusy
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: Self.indicatorSpacing) {
                 Button {
-                    if !account.isActive {
+                    if canSelect {
                         onSelect()
                     }
                 } label: {
@@ -345,21 +397,60 @@ private struct AccountRowView: View {
                                 }
                                 .frame(width: 13, height: 13)
                             } else {
-                                Circle()
-                                    .stroke(Color.secondary, lineWidth: 1.25)
-                                    .frame(width: 12, height: 12)
+                                ZStack {
+                                    Circle()
+                                        .fill(
+                                            Color.primary.opacity(
+                                                canSelect && isSelectHovered ? 0.12 : 0
+                                            )
+                                        )
+                                    Circle()
+                                        .stroke(
+                                            canSelect && isSelectHovered
+                                                ? Color.primary.opacity(0.88)
+                                                : Color.secondary.opacity(0.85),
+                                            lineWidth: 1.25
+                                        )
+                                    if canSelect && isSelectHovered {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 7, weight: .bold))
+                                            .foregroundStyle(Color.primary.opacity(0.55))
+                                            .transition(.opacity)
+                                    }
+                                }
+                                .frame(width: 13, height: 13)
+                                .animation(
+                                    reduceMotion ? nil : .easeOut(duration: 0.12),
+                                    value: isSelectHovered
+                                )
                             }
                         }
                         .frame(width: Self.indicatorWidth, alignment: .center)
 
                         Text(account.label)
-                            .font(.callout.weight(account.isActive ? .semibold : .regular))
+                            .font(.callout)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(
+                    AccountSelectButtonStyle(isInteractive: canSelect, isHovered: isSelectHovered)
+                )
+                .padding(.horizontal, -5)
+                .padding(.vertical, -2)
+                .onHover { hovering in
+                    isSelectHovered = hovering
+                }
+                .accessibilityLabel(
+                    account.isActive
+                        ? "\(account.label), active account"
+                        : "Switch to \(account.label)"
+                )
+                .accessibilityAddTraits(account.isActive ? .isSelected : [])
+                .help(canSelect ? "Switch to \(account.label)" : account.label)
                 .disabled(isBusy)
 
                 Spacer(minLength: 6)
@@ -409,6 +500,7 @@ private struct AccountRowView: View {
                                 window: window,
                                 cautionThreshold: cautionThreshold,
                                 lowThreshold: lowThreshold,
+                                labelWidth: labelWidth,
                                 now: now
                             )
                         }
@@ -416,15 +508,27 @@ private struct AccountRowView: View {
                 } else if let err = account.usage.errorMessage {
                     Text(err)
                         .font(.caption)
-                        .foregroundStyle(.primary.opacity(0.78))
+                        .foregroundStyle(Color.primary.opacity(0.78))
                         .lineLimit(1)
+                        .help(err)
                 } else {
                     Text("No usage data yet")
                         .font(.caption)
-                        .foregroundStyle(.primary.opacity(0.72))
+                        .foregroundStyle(Color.primary.opacity(0.72))
                 }
             }
             .padding(.leading, Self.contentIndent)
+        }
+        .contextMenu {
+            if !account.isActive {
+                Button("Switch to \(account.label)") {
+                    onSelect()
+                }
+                .disabled(isBusy)
+            }
+            Button("Refresh \(Presentation.providerName(account.provider))") {
+                onRefreshProvider()
+            }
         }
     }
 
@@ -460,6 +564,7 @@ private struct MeterRowView: View {
     let window: QuotaWindow
     let cautionThreshold: UInt8
     let lowThreshold: UInt8
+    let labelWidth: CGFloat
     let now: Date
 
     var body: some View {
@@ -472,17 +577,19 @@ private struct MeterRowView: View {
         let pct = Presentation.displayPercent(for: effectiveRemaining)
         let countdown = Presentation.formatCompactDuration(iso: window.resetsAtIso, now: now)
 
-        HStack(spacing: 8) {
-            Text(Presentation.shortWindowLabel(for: window))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.primary.opacity(0.88))
-                .frame(width: 44, alignment: .leading)
-                .lineLimit(1)
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Text(Presentation.shortWindowLabel(for: window))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.primary.opacity(0.88))
+                    .frame(width: labelWidth, alignment: .leading)
+                    .lineLimit(1)
 
-            CapacityBar(
-                remainingPercent: effectiveRemaining,
-                level: level
-            )
+                CapacityBar(
+                    remainingPercent: effectiveRemaining,
+                    level: level
+                )
+            }
 
             Text("\(pct)%")
                 .font(.caption.weight(.semibold).monospacedDigit())
@@ -491,10 +598,23 @@ private struct MeterRowView: View {
 
             Text(countdown)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.primary.opacity(0.8))
+                .foregroundStyle(Color.primary.opacity(0.8))
                 .frame(width: 48, alignment: .trailing)
                 .lineLimit(1)
         }
+        .help(meterTooltip(pct: pct))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(meterTooltip(pct: pct))
+    }
+
+    private func meterTooltip(pct: Int) -> String {
+        if Presentation.windowHasReset(window, now: now) {
+            return "\(window.label): \(pct)% left · Reset"
+        }
+        if let summary = Presentation.formatResetSummary(iso: window.resetsAtIso, now: now) {
+            return "\(window.label): \(pct)% left · \(summary)"
+        }
+        return "\(window.label): \(pct)% left"
     }
 
     private func percentColor(_ level: UsageLevel) -> Color {
@@ -510,25 +630,37 @@ private struct MeterRowView: View {
 }
 
 private struct CapacityBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let remainingPercent: Double?
     let level: UsageLevel
+
+    private var trackOpacity: Double {
+        colorSchemeContrast == .increased ? 0.30 : 0.18
+    }
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let fillFraction = max(0, min(1, (remainingPercent ?? 0) / 100.0))
+            let fillWidth = width * fillFraction
+            let visibleWidth = min(width, (level == .out) ? max(4, fillWidth) : fillWidth)
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(.primary.opacity(0.18))
+                    .fill(Color.primary.opacity(trackOpacity))
                     .frame(height: 5)
 
                 if remainingPercent != nil {
-                    let fillWidth = width * fillFraction
-                    let visibleWidth = (level == .out) ? max(4, fillWidth) : fillWidth
                     Capsule()
                         .fill(barColor)
-                        .frame(width: min(width, visibleWidth), height: 5)
+                        .frame(width: visibleWidth, height: 5)
+                        .animation(
+                            reduceMotion ? nil : .spring(duration: 0.3, bounce: 0),
+                            value: visibleWidth
+                        )
+                        .animation(.easeOut(duration: 0.15), value: level)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .center)
@@ -549,5 +681,80 @@ private struct CapacityBar: View {
         case .unknown:
             return .secondary
         }
+    }
+}
+
+private struct HoverIconButtonStyle: ButtonStyle {
+    var size: CGFloat = 22
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = isEnabled && (isHovered || configuration.isPressed)
+        configuration.label
+            .foregroundStyle(
+                Color.primary.opacity(!isEnabled ? 0.35 : (active ? 1.0 : 0.72))
+            )
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(backgroundFill(isPressed: configuration.isPressed))
+            )
+            .scaleEffect(isEnabled && configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.08),
+                value: configuration.isPressed
+            )
+    }
+
+    private func backgroundFill(isPressed: Bool) -> Color {
+        guard isEnabled else { return .clear }
+        if isPressed {
+            return Color.primary.opacity(0.18)
+        }
+        if isHovered {
+            return Color.primary.opacity(0.10)
+        }
+        return .clear
+    }
+}
+
+private struct AccountSelectButtonStyle: ButtonStyle {
+    let isInteractive: Bool
+    let isHovered: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(backgroundFill(isPressed: configuration.isPressed))
+            )
+            .scaleEffect(
+                isInteractive && configuration.isPressed && !reduceMotion ? 0.985 : 1.0,
+                anchor: .leading
+            )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.08),
+                value: configuration.isPressed
+            )
+    }
+
+    private func backgroundFill(isPressed: Bool) -> Color {
+        guard isInteractive else { return .clear }
+        if isPressed {
+            return Color.primary.opacity(0.15)
+        }
+        if isHovered {
+            return Color.primary.opacity(0.08)
+        }
+        return .clear
     }
 }

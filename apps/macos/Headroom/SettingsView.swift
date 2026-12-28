@@ -93,7 +93,7 @@ struct SettingsView: View {
                     }
                 } else {
                     LabeledContent("Version") {
-                        Text(updater.versionDisplayString)
+                        Text(updater.shortVersionString)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -228,6 +228,7 @@ struct SettingsView: View {
 private struct AccountSettingsRow: View {
     let account: AccountView
     let model: AppModel
+    @State private var isConfirmingDelete = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -240,19 +241,70 @@ private struct AccountSettingsRow: View {
             Spacer(minLength: 8)
 
             Button(role: .destructive) {
-                model.deleteAccount(provider: account.provider, accountId: account.id)
+                isConfirmingDelete = true
             } label: {
                 Image(systemName: "trash")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .medium))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(DestructiveIconButtonStyle())
+            .accessibilityLabel("Remove \(account.label)")
             .disabled(model.isDevBuild)
             .help(
                 model.isDevBuild
                     ? "Disabled in Headroom Dev to protect production Keychain slots"
                     : "Remove account from vault"
             )
+            .confirmationDialog(
+                "Remove \(account.label)?",
+                isPresented: $isConfirmingDelete,
+                titleVisibility: .visible
+            ) {
+                Button("Remove Account", role: .destructive) {
+                    model.deleteAccount(provider: account.provider, accountId: account.id)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Removes saved credentials from Headroom's vault. Your active provider session will not be revoked."
+                )
+            }
         }
+    }
+}
+
+private struct DestructiveIconButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = isEnabled && (isHovered || configuration.isPressed)
+        configuration.label
+            .foregroundStyle(
+                !isEnabled
+                    ? Color.secondary.opacity(0.45)
+                    : (active ? Color.red : Color.secondary)
+            )
+            .frame(width: 22, height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(
+                        !isEnabled
+                            ? Color.clear
+                            : (configuration.isPressed
+                                ? Color.red.opacity(0.20)
+                                : (isHovered ? Color.red.opacity(0.11) : Color.clear))
+                    )
+            )
+            .scaleEffect(isEnabled && configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.08),
+                value: configuration.isPressed
+            )
     }
 }

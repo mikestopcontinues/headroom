@@ -4,7 +4,8 @@ import HeadroomCore
 import Testing
 
 private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
-    var currentSettings = AppSettings(
+    private let lock = NSLock()
+    private var _currentSettings = AppSettings(
         pollIntervalMinutes: 5,
         pinnedProviders: [],
         launchAtLogin: false,
@@ -15,6 +16,11 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
     var failGracefulQuit = false
     var lastForceQuitArg: Bool?
     var deletedAccounts: [(Provider, String)] = []
+
+    var currentSettings: AppSettings {
+        get { lock.withLock { _currentSettings } }
+        set { lock.withLock { _currentSettings = newValue } }
+    }
 
     func dashboard() throws -> DashboardSnapshot {
         let acct = AccountView(
@@ -118,10 +124,10 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
         try dashboard().providers[0].accounts[0]
     }
     func deleteAccount(provider: Provider, accountId: String) throws {
-        deletedAccounts.append((provider, accountId))
+        lock.withLock { deletedAccounts.append((provider, accountId)) }
     }
     func updateSettings(settings: AppSettings) throws -> AppSettings {
-        currentSettings = settings
+        lock.withLock { _currentSettings = settings }
         return settings
     }
     func importExistingSwitchers() throws -> ImportReport {
