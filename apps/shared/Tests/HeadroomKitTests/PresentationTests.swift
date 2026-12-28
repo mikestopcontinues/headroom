@@ -32,21 +32,6 @@ import Testing
     )
 }
 
-@Test func reserveAlertCopyIncludesFallbackSuggestionWhenAvailable() {
-    let alert = ReserveAlert(
-        provider: .claude,
-        accountId: "claude-personal",
-        accountLabel: "Personal",
-        remainingPercent: 19.6,
-        reserveFloorPercent: 20,
-        resetAtIso: "2026-12-20T00:00:00Z",
-        fallbackAccountId: "claude-work",
-        fallbackAccountLabel: "Work"
-    )
-    #expect(Presentation.reserveAlertTitle(alert) == "Claude (Personal) at 20% left")
-    #expect(Presentation.reserveAlertBody(alert).contains("Switch to Work"))
-}
-
 @Test func alignedQuotaRowsPlaceFiveHourLeftAndWeeklyRightConsistently() {
     let agyWindows = [
         QuotaWindow(
@@ -102,17 +87,30 @@ import Testing
 
 @Test func compactDurationAndShortLabelsMatchMeterFormat() {
     let now = Presentation.parseIsoDate("2026-12-19T12:00:00Z")!
+    #expect(Presentation.formatCompactDuration(iso: "2026-12-19T11:59:00Z", now: now) == "Reset")
+    #expect(Presentation.formatCompactDuration(iso: "2026-12-19T12:00:00Z", now: now) == "Reset")
+    #expect(Presentation.formatCompactDuration(iso: "2026-12-19T12:00:30Z", now: now) == "<1m")
     #expect(Presentation.formatCompactDuration(iso: "2026-12-19T12:42:00Z", now: now) == "42m")
     #expect(Presentation.formatCompactDuration(iso: "2026-12-19T15:42:00Z", now: now) == "3h 42m")
     #expect(Presentation.formatCompactDuration(iso: "2026-12-24T18:00:00Z", now: now) == "5d 06h")
     #expect(Presentation.formatCompactDuration(iso: nil, now: now) == "--")
+
+    let expiredWin = QuotaWindow(
+        id: "expired",
+        label: "Weekly",
+        kind: .weekly,
+        remainingPercent: 1,
+        resetsAtIso: "2026-12-19T11:00:00Z"
+    )
+    #expect(Presentation.windowHasReset(expiredWin, now: now))
+    #expect(Presentation.effectiveRemainingPercent(for: expiredWin, now: now) == 100.0)
 
     let win5h = QuotaWindow(
         id: "5h",
         label: "5-hour",
         kind: .fiveHour,
         remainingPercent: 62,
-        resetsAtIso: nil
+        resetsAtIso: "2026-12-19T15:00:00Z"
     )
     let win1w = QuotaWindow(
         id: "1w",
@@ -124,10 +122,33 @@ import Testing
     #expect(Presentation.shortWindowLabel(for: win5h) == "5h")
     #expect(Presentation.shortWindowLabel(for: win1w) == "1w")
     #expect(Presentation.orderedWindows(from: [win5h, win1w]).map(\.id) == ["1w", "5h"])
-    #expect(Presentation.windowHealth(remainingPercent: 21, floorPercent: 0) == .healthy)
-    #expect(Presentation.windowHealth(remainingPercent: 20, floorPercent: 0) == .approaching)
-    #expect(Presentation.windowHealth(remainingPercent: 1, floorPercent: 0) == .approaching)
-    #expect(Presentation.windowHealth(remainingPercent: 0, floorPercent: 0) == .breached)
-    #expect(Presentation.windowHealth(remainingPercent: 40, floorPercent: 20) == .approaching)
-    #expect(Presentation.windowHealth(remainingPercent: 20, floorPercent: 20) == .breached)
+
+    #expect(Presentation.displayPercent(for: 0.0) == 0)
+    #expect(Presentation.displayPercent(for: 0.3) == 1)
+    #expect(Presentation.displayPercent(for: 39.6) == 40)
+
+    #expect(
+        Presentation.windowLevel(remainingPercent: 41, cautionThreshold: 40, lowThreshold: 20)
+            == .healthy
+    )
+    #expect(
+        Presentation.windowLevel(remainingPercent: 40, cautionThreshold: 40, lowThreshold: 20)
+            == .caution
+    )
+    #expect(
+        Presentation.windowLevel(remainingPercent: 21, cautionThreshold: 40, lowThreshold: 20)
+            == .caution
+    )
+    #expect(
+        Presentation.windowLevel(remainingPercent: 20, cautionThreshold: 40, lowThreshold: 20)
+            == .low
+    )
+    #expect(
+        Presentation.windowLevel(remainingPercent: 0.4, cautionThreshold: 40, lowThreshold: 20)
+            == .low
+    )
+    #expect(
+        Presentation.windowLevel(remainingPercent: 0, cautionThreshold: 40, lowThreshold: 20)
+            == .out
+    )
 }

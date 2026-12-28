@@ -23,7 +23,7 @@ use crate::model::{
 use crate::providers::adapter_for;
 use crate::providers::claude::{CLAUDE_DESKTOP_LOGIN_FILES, claude_keychain_service};
 use crate::providers::codex::extract_codex_metadata;
-use crate::reserve::{next_reset_iso, tightest_remaining};
+use crate::quota::{next_reset_iso_at, tightest_remaining_at};
 use crate::store::{
     KeychainStore, StorePaths, atomic_write_bytes, copy_file_atomic, current_username,
     replace_dir_atomic, vault_keychain_service,
@@ -134,14 +134,11 @@ fn import_active_provider_if_empty(
         email: meta.email,
         external_account_id: meta.external_account_id,
         plan_name: meta.plan_name,
-        reserve_floor_percent: 0,
         manual_reset_at_iso: None,
         is_active: true,
         captured_at_iso: now.clone(),
         last_used_at_iso: Some(now),
         usage: UsageSnapshot::default(),
-        last_notified_reset_key: None,
-        alert_armed: true,
     });
 
     match provider {
@@ -292,14 +289,11 @@ fn import_cswap(
             email: Some(acct.email),
             external_account_id: acct.uuid,
             plan_name: acct.organization_name,
-            reserve_floor_percent: 0,
             manual_reset_at_iso: None,
             is_active,
             captured_at_iso: now_iso(),
             last_used_at_iso: is_active.then(now_iso),
             usage: UsageSnapshot::default(),
-            last_notified_reset_key: None,
-            alert_armed: true,
         });
         report.claude_cli_imported += 1;
     }
@@ -356,14 +350,11 @@ fn import_cdswap(
                 email: None,
                 external_account_id: Some(account_uuid.clone()),
                 plan_name: None,
-                reserve_floor_percent: 0,
                 manual_reset_at_iso: None,
                 is_active: false,
                 captured_at_iso: now_iso(),
                 last_used_at_iso: None,
                 usage: UsageSnapshot::default(),
-                last_notified_reset_key: None,
-                alert_armed: true,
             });
             id
         };
@@ -519,8 +510,9 @@ fn import_codex_auth(
             }
         }
 
-        let tightest = tightest_remaining(&windows);
-        let next_reset = next_reset_iso(&windows, None);
+        let now = Timestamp::now();
+        let tightest = tightest_remaining_at(&windows, now);
+        let next_reset = next_reset_iso_at(&windows, None, now);
         let usage = if windows.is_empty() {
             UsageSnapshot::default()
         } else {
@@ -562,14 +554,11 @@ fn import_codex_auth(
             email: acct.email.or(meta.email),
             external_account_id: acct.chatgpt_account_id.or(meta.external_account_id),
             plan_name: acct.plan.or(meta.plan_name),
-            reserve_floor_percent: 0,
             manual_reset_at_iso: None,
             is_active,
             captured_at_iso: now_iso(),
             last_used_at_iso: is_active.then(now_iso),
             usage,
-            last_notified_reset_key: None,
-            alert_armed: true,
         });
         report.codex_imported += 1;
     }

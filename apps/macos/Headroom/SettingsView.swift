@@ -12,6 +12,9 @@ struct SettingsView: View {
         GridItem(.flexible(), alignment: .leading),
     ]
 
+    private static let cautionOptions: [UInt8] = Array(stride(from: UInt8(10), through: 90, by: 5))
+    private static let lowOptions: [UInt8] = Array(stride(from: UInt8(5), through: 85, by: 5))
+
     var body: some View {
         Form {
             Section("General") {
@@ -118,7 +121,84 @@ struct SettingsView: View {
                 .padding(.vertical, 2)
             }
 
-            Section("Accounts & Reserves") {
+            Section {
+                LabeledContent {
+                    Picker(
+                        "Caution",
+                        selection: Binding(
+                            get: { model.snapshot.settings.cautionThresholdPercent },
+                            set: { newCaution in
+                                let currentLow = model.snapshot.settings.lowThresholdPercent
+                                let adjustedLow =
+                                    currentLow >= newCaution
+                                    ? max(UInt8(5), newCaution - 5)
+                                    : currentLow
+                                model.setUsageThresholds(caution: newCaution, low: adjustedLow)
+                            }
+                        )
+                    ) {
+                        ForEach(Self.cautionOptions, id: \.self) { value in
+                            Text("≤ \(value)% left").tag(value)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(.yellow)
+                            .frame(width: 8, height: 8)
+                        Text("Caution")
+                    }
+                }
+
+                LabeledContent {
+                    Picker(
+                        "Low",
+                        selection: Binding(
+                            get: { model.snapshot.settings.lowThresholdPercent },
+                            set: { newLow in
+                                let currentCaution = model.snapshot.settings.cautionThresholdPercent
+                                let adjustedCaution =
+                                    newLow >= currentCaution
+                                    ? min(UInt8(90), newLow + 5)
+                                    : currentCaution
+                                model.setUsageThresholds(caution: adjustedCaution, low: newLow)
+                            }
+                        )
+                    ) {
+                        ForEach(Self.lowOptions, id: \.self) { value in
+                            Text("≤ \(value)% left").tag(value)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(.orange)
+                            .frame(width: 8, height: 8)
+                        Text("Low")
+                    }
+                }
+
+                LabeledContent {
+                    Text("0% left")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(.red)
+                            .frame(width: 8, height: 8)
+                        Text("Out")
+                    }
+                }
+            } header: {
+                Text("Usage Thresholds")
+            }
+
+            Section("Accounts") {
                 let enrolledCards = model.snapshot.providers.filter { !$0.accounts.isEmpty }
                 if enrolledCards.isEmpty {
                     Text("No accounts enrolled. Click + in the menu bar to add one.")
@@ -127,7 +207,7 @@ struct SettingsView: View {
                 } else {
                     ForEach(enrolledCards, id: \.provider) { card in
                         ForEach(card.accounts, id: \.id) { acct in
-                            AccountReserveRow(account: acct, model: model)
+                            AccountSettingsRow(account: acct, model: model)
                         }
                     }
                 }
@@ -145,18 +225,9 @@ struct SettingsView: View {
     }
 }
 
-private struct AccountReserveRow: View {
+private struct AccountSettingsRow: View {
     let account: AccountView
     let model: AppModel
-    @State private var floor: UInt8
-
-    private static let floorOptions: [UInt8] = Array(stride(from: UInt8(0), through: 95, by: 5))
-
-    init(account: AccountView, model: AppModel) {
-        self.account = account
-        self.model = model
-        self._floor = State(initialValue: account.reserveFloorPercent)
-    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -167,24 +238,6 @@ private struct AccountReserveRow: View {
                 .truncationMode(.middle)
 
             Spacer(minLength: 8)
-
-            Picker("Reserve", selection: $floor) {
-                ForEach(Self.floorOptions, id: \.self) { value in
-                    Text(value == 0 ? "No min" : "\(value)% min").tag(value)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            .onChange(of: floor) { _, newValue in
-                if newValue != account.reserveFloorPercent {
-                    model.setReserveFloor(
-                        provider: account.provider,
-                        accountId: account.id,
-                        floorPercent: newValue
-                    )
-                }
-            }
 
             Button(role: .destructive) {
                 model.deleteAccount(provider: account.provider, accountId: account.id)
@@ -200,9 +253,6 @@ private struct AccountReserveRow: View {
                     ? "Disabled in Headroom Dev to protect production Keychain slots"
                     : "Remove account from vault"
             )
-        }
-        .onChange(of: account.reserveFloorPercent) { _, newValue in
-            floor = newValue
         }
     }
 }

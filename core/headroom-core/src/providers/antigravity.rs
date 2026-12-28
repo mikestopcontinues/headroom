@@ -16,12 +16,12 @@ use crate::model::Provider;
 use crate::process::resolve_cli_binary;
 use crate::providers::{CapturedMetadata, ProviderAdapter};
 use crate::store::{
-    KeychainStore, StorePaths, copy_file_atomic, remove_path_if_exists, replace_dir_atomic,
-    vault_keychain_service,
+    KeychainStore, StorePaths, atomic_write_bytes, copy_file_atomic, remove_path_if_exists,
+    replace_dir_atomic, vault_keychain_service,
 };
 
-const ANTIGRAVITY_KEYCHAIN_SERVICE: &str = "gemini";
-const ANTIGRAVITY_KEYCHAIN_ACCOUNT: &str = "antigravity-unified";
+pub const ANTIGRAVITY_KEYCHAIN_SERVICE: &str = "gemini";
+pub const ANTIGRAVITY_KEYCHAIN_ACCOUNT: &str = "antigravity-unified";
 
 const ANTIGRAVITY_LOGIN_FILES: [&str; 4] = [
     "Cookies",
@@ -40,6 +40,13 @@ pub fn antigravity_support_dir(paths: &StorePaths) -> PathBuf {
         .join("Library")
         .join("Application Support")
         .join("Antigravity")
+}
+
+pub fn antigravity_unified_session_path(paths: &StorePaths) -> PathBuf {
+    paths
+        .home_dir
+        .join(".gemini")
+        .join("antigravity-unified-session")
 }
 
 impl ProviderAdapter for AntigravityAdapter {
@@ -133,14 +140,17 @@ impl ProviderAdapter for AntigravityAdapter {
         slot_id: &str,
     ) -> CoreResult<()> {
         let vault_service = vault_keychain_service(Provider::Antigravity, slot_id);
+        let session_marker = antigravity_unified_session_path(paths);
         if let Some(secret) = keychain.get_generic(&vault_service, "unified_credentials")? {
             keychain.set_generic(
                 ANTIGRAVITY_KEYCHAIN_SERVICE,
                 ANTIGRAVITY_KEYCHAIN_ACCOUNT,
                 &secret,
             )?;
+            atomic_write_bytes(&session_marker, b"", 0o600)?;
         } else {
             keychain.delete_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?;
+            remove_path_if_exists(&session_marker)?;
         }
 
         let src_dir = paths
@@ -181,6 +191,7 @@ impl ProviderAdapter for AntigravityAdapter {
         keychain: &dyn KeychainStore,
     ) -> CoreResult<()> {
         keychain.delete_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?;
+        remove_path_if_exists(&antigravity_unified_session_path(paths))?;
         let support_dir = antigravity_support_dir(paths);
         if support_dir.exists() {
             for file in ANTIGRAVITY_LOGIN_FILES {

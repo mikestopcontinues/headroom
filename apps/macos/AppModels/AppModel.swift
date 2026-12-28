@@ -19,12 +19,12 @@ public final class AppModel {
     public let isDevBuild: Bool
 
     let core: HeadroomCoreProtocol?
-    let notifications: NotificationDispatching
     let loginItem: LoginItemControlling
     let terminal: TerminalLaunching
     var pollTask: Task<Void, Never>?
     var popoverPollTask: Task<Void, Never>?
     var settingsSaveTask: Task<Void, Never>?
+    var settingsGeneration: UInt64 = 0
     var messageAutoHideTask: Task<Void, Never>?
     var pendingRefresh: (provider: Provider?, force: Bool, maxAgeSeconds: UInt32?)?
     var isSleeping = false
@@ -33,14 +33,12 @@ public final class AppModel {
 
     public init(
         core: HeadroomCoreProtocol?,
-        notifications: NotificationDispatching = UserNotificationDispatcher(),
         loginItem: LoginItemControlling = ServiceManagementLoginItem(),
         terminal: TerminalLaunching = DefaultTerminalLauncher(),
         isDevBuild: Bool = false,
         startBackgroundTasks: Bool = true
     ) {
         self.core = core
-        self.notifications = notifications
         self.loginItem = loginItem
         self.terminal = terminal
         self.isDevBuild = isDevBuild
@@ -51,7 +49,6 @@ public final class AppModel {
             startPollingLoop()
             Task {
                 await reloadDashboardAsync()
-                await notifications.requestAuthorizationIfNeeded()
                 await refreshUsage(force: false)
             }
         } else if let initial = try? core?.dashboard() {
@@ -110,20 +107,21 @@ public final class AppModel {
                     provider: $0,
                     activeAccountId: nil,
                     accounts: [],
-                    worstHealth: .unknown,
+                    worstLevel: .unknown,
                     cliAvailable: false,
                     guiAppRunning: false
                 )
             },
-            worstHealth: .unknown,
+            worstLevel: .unknown,
             settings: AppSettings(
                 pollIntervalMinutes: 5,
                 pinnedProviders: [],
                 launchAtLogin: false,
-                restartIdleRexPanes: true
+                restartIdleRexPanes: true,
+                cautionThresholdPercent: 40,
+                lowThresholdPercent: 20
             ),
-            busyRexPanes: [],
-            pendingAlerts: []
+            busyRexPanes: []
         )
     }
 
@@ -131,7 +129,7 @@ public final class AppModel {
         snapshot.providers.contains { !$0.accounts.isEmpty }
     }
 
-    public var pinnedMenuBarMeters: [(provider: Provider, text: String, health: ReserveHealth)] {
+    public var pinnedMenuBarMeters: [(provider: Provider, text: String, level: UsageLevel)] {
         let pinnedSet = Set(snapshot.settings.pinnedProviders)
         return snapshot.providers.compactMap { card in
             guard pinnedSet.contains(card.provider) else { return nil }
@@ -140,19 +138,28 @@ public final class AppModel {
                 provider: card.provider,
                 remainingPercent: active?.tightestRemainingPercent
             )
-            return (provider: card.provider, text: text, health: card.worstHealth)
+            return (provider: card.provider, text: text, level: card.worstLevel)
         }
     }
 
     public var pinnedBarMeters: [PinnedBarMeter] {
+        pinnedBarMeters(now: Date())
+    }
+
+    public func pinnedBarMeters(now: Date) -> [PinnedBarMeter] {
         let pinnedSet = Set(snapshot.settings.pinnedProviders)
+        let caution = snapshot.settings.cautionThresholdPercent
+        let low = snapshot.settings.lowThresholdPercent
         return snapshot.providers.compactMap { card in
             guard pinnedSet.contains(card.provider) else { return nil }
             let active = card.accounts.first(where: \.isActive)
             return Presentation.pinnedBarMeter(
                 provider: card.provider,
                 account: active,
-                health: card.worstHealth
+                level: card.worstLevel,
+                cautionThresholdPercent: caution,
+                lowThresholdPercent: low,
+                now: now
             )
         }
     }
@@ -247,9 +254,6 @@ public final class AppModel {
                 return try core.refreshUsage(providerFilter: provider, force: force)
             }.value
             snapshot = updated
-            for alert in updated.pendingAlerts {
-                await notifications.dispatchReserveAlert(alert)
-            }
         } catch {
             lastErrorMessage = formatError(error)
         }

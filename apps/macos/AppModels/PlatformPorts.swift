@@ -4,7 +4,6 @@ import HeadroomCore
 import HeadroomKit
 import ServiceManagement
 import UniformTypeIdentifiers
-import UserNotifications
 
 public enum PendingForceQuitAction: Equatable, Sendable {
     case switchAccount(accountId: String, accountLabel: String)
@@ -39,40 +38,12 @@ public struct PendingForceQuit: Equatable, Sendable {
     }
 }
 
-public protocol NotificationDispatching: Sendable {
-    func requestAuthorizationIfNeeded() async
-    func dispatchReserveAlert(_ alert: ReserveAlert) async
-}
-
 public protocol LoginItemControlling: Sendable {
     func setEnabled(_ enabled: Bool) throws
 }
 
 public protocol TerminalLaunching: Sendable {
     nonisolated func runCommand(_ command: String, title: String) throws
-}
-
-public struct UserNotificationDispatcher: NotificationDispatching {
-    public init() {}
-
-    public func requestAuthorizationIfNeeded() async {
-        let center = UNUserNotificationCenter.current()
-        _ = try? await center.requestAuthorization(options: [.alert, .sound])
-    }
-
-    public func dispatchReserveAlert(_ alert: ReserveAlert) async {
-        let content = UNMutableNotificationContent()
-        content.title = Presentation.reserveAlertTitle(alert)
-        content.body = Presentation.reserveAlertBody(alert)
-        content.sound = .default
-
-        let request = UNNotificationRequest(
-            identifier: "reserve-\(alert.accountId)-\(alert.resetAtIso ?? "current")",
-            content: content,
-            trigger: nil
-        )
-        try? await UNUserNotificationCenter.current().add(request)
-    }
 }
 
 public struct ServiceManagementLoginItem: LoginItemControlling {

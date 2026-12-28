@@ -23,44 +23,49 @@ struct PopoverView: View {
                     Divider()
                 }
 
-                ForEach(Array(model.snapshot.providers.enumerated()), id: \.element.provider) {
-                    index,
-                    card in
-                    if index > 0 {
-                        Rectangle()
-                            .fill(.primary.opacity(0.24))
-                            .frame(height: 1.5)
-                    }
-
-                    ProviderSectionView(
-                        card: card,
-                        isBusy: model.isSwitching,
-                        onSwitch: { acct in
-                            Task {
-                                await model.switchAccount(
-                                    provider: card.provider,
-                                    accountId: acct.id,
-                                    accountLabel: acct.label
-                                )
-                            }
-                        },
-                        onRedeemReset: { acct, creditId in
-                            Task {
-                                await model.redeemReset(
-                                    provider: card.provider,
-                                    accountId: acct.id,
-                                    creditId: creditId
-                                )
-                            }
-                        },
-                        onAddAccount: {
-                            Task {
-                                await model.addAccount(provider: card.provider)
-                            }
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    ForEach(Array(model.snapshot.providers.enumerated()), id: \.element.provider) {
+                        index,
+                        card in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(.primary.opacity(0.24))
+                                .frame(height: 1.5)
                         }
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+
+                        ProviderSectionView(
+                            card: card,
+                            cautionThreshold: model.snapshot.settings.cautionThresholdPercent,
+                            lowThreshold: model.snapshot.settings.lowThresholdPercent,
+                            now: context.date,
+                            isBusy: model.isSwitching,
+                            onSwitch: { acct in
+                                Task {
+                                    await model.switchAccount(
+                                        provider: card.provider,
+                                        accountId: acct.id,
+                                        accountLabel: acct.label
+                                    )
+                                }
+                            },
+                            onRedeemReset: { acct, creditId in
+                                Task {
+                                    await model.redeemReset(
+                                        provider: card.provider,
+                                        accountId: acct.id,
+                                        creditId: creditId
+                                    )
+                                }
+                            },
+                            onAddAccount: {
+                                Task {
+                                    await model.addAccount(provider: card.provider)
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
                 }
             }
 
@@ -107,7 +112,7 @@ struct PopoverView: View {
                 Text("HEADROOM")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .tracking(1.6)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
 
                 if model.isDevBuild {
                     Text("DEV")
@@ -244,6 +249,9 @@ struct PopoverView: View {
 
 private struct ProviderSectionView: View {
     let card: ProviderCard
+    let cautionThreshold: UInt8
+    let lowThreshold: UInt8
+    let now: Date
     let isBusy: Bool
     let onSwitch: (AccountView) -> Void
     let onRedeemReset: (AccountView, String?) -> Void
@@ -286,6 +294,9 @@ private struct ProviderSectionView: View {
                     ForEach(card.accounts, id: \.id) { acct in
                         AccountRowView(
                             account: acct,
+                            cautionThreshold: cautionThreshold,
+                            lowThreshold: lowThreshold,
+                            now: now,
                             isBusy: isBusy,
                             onSelect: { onSwitch(acct) },
                             onRedeemReset: { creditId in onRedeemReset(acct, creditId) }
@@ -298,26 +309,39 @@ private struct ProviderSectionView: View {
 }
 
 private struct AccountRowView: View {
+    private static let indicatorWidth: CGFloat = 14
+    private static let indicatorSpacing: CGFloat = 6
+    private static let contentIndent: CGFloat = indicatorWidth + indicatorSpacing
+
     let account: AccountView
+    let cautionThreshold: UInt8
+    let lowThreshold: UInt8
+    let now: Date
     let isBusy: Bool
     let onSelect: () -> Void
     let onRedeemReset: (String?) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+            HStack(spacing: Self.indicatorSpacing) {
                 Button {
                     if !account.isActive {
                         onSelect()
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(
-                            systemName: account.isActive
-                                ? "checkmark.circle.fill" : "circle"
-                        )
+                    HStack(spacing: Self.indicatorSpacing) {
+                        Group {
+                            if account.isActive {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.background, .primary)
+                            } else {
+                                Image(systemName: "circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         .font(.system(size: 12))
-                        .foregroundStyle(account.isActive ? Color.accentColor : Color.secondary)
+                        .frame(width: Self.indicatorWidth, alignment: .center)
 
                         Text(account.label)
                             .font(.callout.weight(account.isActive ? .semibold : .regular))
@@ -331,10 +355,11 @@ private struct AccountRowView: View {
 
                 Spacer(minLength: 6)
 
-                if account.reserveFloorPercent > 0 {
-                    Text("\(account.reserveFloorPercent)% min")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.primary.opacity(0.78))
+                if let staleTag = staleStatusTag {
+                    Text(staleTag)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help(account.usage.errorMessage ?? "Showing cached usage")
                         .fixedSize()
                 }
 
@@ -367,25 +392,42 @@ private struct AccountRowView: View {
             }
 
             let ordered = Presentation.orderedWindows(from: account.usage.windows)
-            if !ordered.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(ordered, id: \.id) { window in
-                        MeterRowView(
-                            window: window,
-                            reserveFloorPercent: account.reserveFloorPercent
-                        )
+            Group {
+                if !ordered.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(ordered, id: \.id) { window in
+                            MeterRowView(
+                                window: window,
+                                cautionThreshold: cautionThreshold,
+                                lowThreshold: lowThreshold,
+                                now: now
+                            )
+                        }
                     }
+                } else if let err = account.usage.errorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.78))
+                        .lineLimit(1)
+                } else {
+                    Text("No usage data yet")
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.72))
                 }
-            } else if let err = account.usage.errorMessage {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.78))
-                    .lineLimit(1)
-            } else {
-                Text("No usage data yet")
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.72))
             }
+            .padding(.leading, Self.contentIndent)
+        }
+    }
+
+    private var staleStatusTag: String? {
+        guard !account.usage.windows.isEmpty else { return nil }
+        switch account.usage.status {
+        case .ok, .unavailable:
+            return nil
+        case .cached:
+            return "Cached"
+        case .rateLimited:
+            return "429"
         }
     }
 
@@ -407,15 +449,19 @@ private struct AccountRowView: View {
 
 private struct MeterRowView: View {
     let window: QuotaWindow
-    let reserveFloorPercent: UInt8
+    let cautionThreshold: UInt8
+    let lowThreshold: UInt8
+    let now: Date
 
     var body: some View {
-        let health = Presentation.windowHealth(
-            remainingPercent: window.remainingPercent,
-            floorPercent: reserveFloorPercent
+        let effectiveRemaining = Presentation.effectiveRemainingPercent(for: window, now: now)
+        let level = Presentation.windowLevel(
+            remainingPercent: effectiveRemaining,
+            cautionThreshold: cautionThreshold,
+            lowThreshold: lowThreshold
         )
-        let pct = max(0, min(100, Int(window.remainingPercent.rounded())))
-        let countdown = Presentation.formatCompactDuration(iso: window.resetsAtIso)
+        let pct = Presentation.displayPercent(for: effectiveRemaining)
+        let countdown = Presentation.formatCompactDuration(iso: window.resetsAtIso, now: now)
 
         HStack(spacing: 8) {
             Text(Presentation.shortWindowLabel(for: window))
@@ -425,14 +471,13 @@ private struct MeterRowView: View {
                 .lineLimit(1)
 
             CapacityBar(
-                remainingPercent: window.remainingPercent,
-                reserveFloorPercent: reserveFloorPercent,
-                health: health
+                remainingPercent: effectiveRemaining,
+                level: level
             )
 
             Text("\(pct)%")
                 .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(percentColor(health))
+                .foregroundStyle(percentColor(level))
                 .frame(width: 34, alignment: .trailing)
 
             Text(countdown)
@@ -443,13 +488,13 @@ private struct MeterRowView: View {
         }
     }
 
-    private func percentColor(_ health: ReserveHealth) -> Color {
-        switch health {
-        case .healthy, .unknown:
+    private func percentColor(_ level: UsageLevel) -> Color {
+        switch level {
+        case .healthy, .caution, .unknown:
             return .primary
-        case .approaching:
+        case .low:
             return .orange
-        case .breached:
+        case .out:
             return .red
         }
     }
@@ -457,14 +502,12 @@ private struct MeterRowView: View {
 
 private struct CapacityBar: View {
     let remainingPercent: Double?
-    let reserveFloorPercent: UInt8
-    let health: ReserveHealth
+    let level: UsageLevel
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let fillFraction = max(0, min(1, (remainingPercent ?? 0) / 100.0))
-            let floorFraction = max(0, min(1, Double(reserveFloorPercent) / 100.0))
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -473,17 +516,10 @@ private struct CapacityBar: View {
 
                 if remainingPercent != nil {
                     let fillWidth = width * fillFraction
-                    let visibleWidth = (health == .breached) ? max(4, fillWidth) : fillWidth
+                    let visibleWidth = (level == .out) ? max(4, fillWidth) : fillWidth
                     Capsule()
                         .fill(barColor)
                         .frame(width: min(width, visibleWidth), height: 5)
-                }
-
-                if reserveFloorPercent > 0 {
-                    Rectangle()
-                        .fill(.primary.opacity(0.75))
-                        .frame(width: 1.5, height: 9)
-                        .offset(x: max(0, width * floorFraction - 0.75))
                 }
             }
             .frame(maxHeight: .infinity, alignment: .center)
@@ -492,12 +528,14 @@ private struct CapacityBar: View {
     }
 
     private var barColor: Color {
-        switch health {
+        switch level {
         case .healthy:
             return .green
-        case .approaching:
+        case .caution:
+            return .yellow
+        case .low:
             return .orange
-        case .breached:
+        case .out:
             return .red
         case .unknown:
             return .secondary

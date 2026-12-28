@@ -8,12 +8,13 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
         pollIntervalMinutes: 5,
         pinnedProviders: [],
         launchAtLogin: false,
-        restartIdleRexPanes: true
+        restartIdleRexPanes: true,
+        cautionThresholdPercent: 40,
+        lowThresholdPercent: 20
     )
     var failGracefulQuit = false
     var lastForceQuitArg: Bool?
     var deletedAccounts: [(Provider, String)] = []
-    var pendingAlerts: [ReserveAlert] = []
 
     func dashboard() throws -> DashboardSnapshot {
         let acct = AccountView(
@@ -22,7 +23,6 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
             label: "Personal",
             email: "me@example.com",
             planName: "Max",
-            reserveFloorPercent: 20,
             manualResetAtIso: nil,
             isActive: true,
             capturedAtIso: "2026-12-19T12:00:00Z",
@@ -39,27 +39,24 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
                 availableResetsCount: 3,
                 resetCredits: []
             ),
-            reserveHealth: .healthy,
+            usageLevel: .healthy,
             tightestRemainingPercent: 78.0,
             nextResetAtIso: "2026-12-20T00:00:00Z"
         )
-        let alerts = pendingAlerts
-        pendingAlerts = []
         return DashboardSnapshot(
             providers: [
                 ProviderCard(
                     provider: .claude,
                     activeAccountId: acct.id,
                     accounts: [acct],
-                    worstHealth: .healthy,
+                    worstLevel: .healthy,
                     cliAvailable: true,
                     guiAppRunning: true
                 )
             ],
-            worstHealth: .healthy,
+            worstLevel: .healthy,
             settings: currentSettings,
-            busyRexPanes: [],
-            pendingAlerts: alerts
+            busyRexPanes: []
         )
     }
 
@@ -76,8 +73,7 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
 
     func captureCurrentAccount(
         provider: Provider,
-        label: String,
-        reserveFloorPercent: UInt8
+        label: String
     ) throws -> AccountView {
         try dashboard().providers[0].accounts[0]
     }
@@ -107,13 +103,6 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
 
     func discoverRexPanes(provider: Provider?) throws -> [RexPaneInfo] { [] }
     func restartRexPane(sessionId: String, blockId: String) throws {}
-    func setReserveFloor(
-        provider: Provider,
-        accountId: String,
-        floorPercent: UInt8
-    ) throws -> AccountView {
-        try dashboard().providers[0].accounts[0]
-    }
     func setManualResetDate(
         provider: Provider,
         accountId: String,
@@ -180,14 +169,6 @@ private final class FakeCore: HeadroomCoreProtocol, @unchecked Sendable {
     }
 }
 
-private final class FakeNotifications: NotificationDispatching, @unchecked Sendable {
-    var dispatched: [ReserveAlert] = []
-    func requestAuthorizationIfNeeded() async {}
-    func dispatchReserveAlert(_ alert: ReserveAlert) async {
-        dispatched.append(alert)
-    }
-}
-
 private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     var lastValue: Bool?
     func setEnabled(_ enabled: Bool) throws {
@@ -201,7 +182,6 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     core.failGracefulQuit = true
     let model = AppModel(
         core: core,
-        notifications: FakeNotifications(),
         loginItem: FakeLoginItem(),
         startBackgroundTasks: false
     )
@@ -217,31 +197,20 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
 }
 
 @MainActor
-@Test func refreshDispatchesReserveAlertsAndAllowsPinningAllProviders() async {
+@Test func refreshAndThresholdSettingsUpdateAndAllowPinningAllProviders() async {
     let core = FakeCore()
-    let notifications = FakeNotifications()
     let login = FakeLoginItem()
     let model = AppModel(
         core: core,
-        notifications: notifications,
         loginItem: login,
         startBackgroundTasks: false
     )
-    core.pendingAlerts = [
-        ReserveAlert(
-            provider: .claude,
-            accountId: "claude-personal",
-            accountLabel: "Personal",
-            remainingPercent: 18.0,
-            reserveFloorPercent: 20,
-            resetAtIso: "2026-12-20T00:00:00Z",
-            fallbackAccountId: "claude-work",
-            fallbackAccountLabel: "Work"
-        )
-    ]
 
     await model.refreshUsage(force: true)
-    #expect(notifications.dispatched.count == 1)
+
+    model.setUsageThresholds(caution: 50, low: 25)
+    #expect(model.snapshot.settings.cautionThresholdPercent == 50)
+    #expect(model.snapshot.settings.lowThresholdPercent == 25)
 
     model.togglePinnedProvider(.claude)
     model.togglePinnedProvider(.codex)
@@ -261,7 +230,6 @@ private final class FakeLoginItem: LoginItemControlling, @unchecked Sendable {
     let login = FakeLoginItem()
     let model = AppModel(
         core: core,
-        notifications: FakeNotifications(),
         loginItem: login,
         isDevBuild: true,
         startBackgroundTasks: false

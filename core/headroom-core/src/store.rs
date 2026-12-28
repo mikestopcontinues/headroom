@@ -467,6 +467,8 @@ mod tests {
             pinned_providers: vec![Provider::Claude, Provider::Codex],
             launch_at_login: true,
             restart_idle_rex_panes: true,
+            caution_threshold_percent: 45,
+            low_threshold_percent: 15,
         };
         paths.save_settings(&settings)?;
         let loaded = paths.load_settings()?;

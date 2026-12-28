@@ -22,7 +22,7 @@ extension AppModel {
 
     /// Copies production `settings.json` (forcing `launch_at_login` to `false`), `state.json`,
     /// and `vault/` into the dev data directory on every launch so Headroom Dev mirrors prod
-    /// accounts, reserves, and preferences without ever registering as a login item.
+    /// accounts and preferences without ever registering as a login item.
     public static func syncProdSettingsToDev(prodDataDir: String, devDataDir: String) {
         let fm = FileManager.default
         let prodDirURL = URL(fileURLWithPath: prodDataDir, isDirectory: true)
@@ -75,40 +75,18 @@ extension AppModel {
         }
     }
 
-    public func captureCurrent(provider: Provider, label: String, floorPercent: UInt8) async {
+    public func captureCurrent(provider: Provider, label: String) async {
         guard let core else { return }
         setError(nil)
         do {
             let captured = try await Task.detached(priority: .userInitiated) {
-                try core.captureCurrentAccount(
-                    provider: provider,
-                    label: label,
-                    reserveFloorPercent: floorPercent
-                )
+                try core.captureCurrentAccount(provider: provider, label: label)
             }.value
             setBanner("Saved \(Presentation.providerName(provider)) account '\(captured.label)'")
             await reloadDashboardAsync()
             await refreshUsage(provider: provider, force: true)
         } catch {
             setError(formatError(error))
-        }
-    }
-
-    public func setReserveFloor(provider: Provider, accountId: String, floorPercent: UInt8) {
-        guard let core else { return }
-        Task {
-            do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try core.setReserveFloor(
-                        provider: provider,
-                        accountId: accountId,
-                        floorPercent: floorPercent
-                    )
-                }.value
-                await reloadDashboardAsync()
-            } catch {
-                setError(formatError(error))
-            }
         }
     }
 
@@ -304,7 +282,9 @@ extension AppModel {
                 pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
                 pinnedProviders: pinned,
                 launchAtLogin: snapshot.settings.launchAtLogin,
-                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes
+                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes,
+                cautionThresholdPercent: snapshot.settings.cautionThresholdPercent,
+                lowThresholdPercent: snapshot.settings.lowThresholdPercent
             )
         )
     }
@@ -315,7 +295,9 @@ extension AppModel {
                 pollIntervalMinutes: minutes,
                 pinnedProviders: snapshot.settings.pinnedProviders,
                 launchAtLogin: snapshot.settings.launchAtLogin,
-                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes
+                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes,
+                cautionThresholdPercent: snapshot.settings.cautionThresholdPercent,
+                lowThresholdPercent: snapshot.settings.lowThresholdPercent
             )
         )
         startPollingLoop()
@@ -330,7 +312,9 @@ extension AppModel {
                     pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
                     pinnedProviders: snapshot.settings.pinnedProviders,
                     launchAtLogin: enabled,
-                    restartIdleRexPanes: snapshot.settings.restartIdleRexPanes
+                    restartIdleRexPanes: snapshot.settings.restartIdleRexPanes,
+                    cautionThresholdPercent: snapshot.settings.cautionThresholdPercent,
+                    lowThresholdPercent: snapshot.settings.lowThresholdPercent
                 )
             )
         } catch {
@@ -344,42 +328,116 @@ extension AppModel {
                 pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
                 pinnedProviders: snapshot.settings.pinnedProviders,
                 launchAtLogin: snapshot.settings.launchAtLogin,
-                restartIdleRexPanes: enabled
+                restartIdleRexPanes: enabled,
+                cautionThresholdPercent: snapshot.settings.cautionThresholdPercent,
+                lowThresholdPercent: snapshot.settings.lowThresholdPercent
+            )
+        )
+    }
+
+    public func setUsageThresholds(caution: UInt8, low: UInt8) {
+        let clampedCaution = max(UInt8(2), min(UInt8(95), caution))
+        let clampedLow = max(UInt8(1), min(clampedCaution - 1, low))
+        applySettings(
+            AppSettings(
+                pollIntervalMinutes: snapshot.settings.pollIntervalMinutes,
+                pinnedProviders: snapshot.settings.pinnedProviders,
+                launchAtLogin: snapshot.settings.launchAtLogin,
+                restartIdleRexPanes: snapshot.settings.restartIdleRexPanes,
+                cautionThresholdPercent: clampedCaution,
+                lowThresholdPercent: clampedLow
             )
         )
     }
 
     func applySettings(_ settings: AppSettings) {
         guard let core else { return }
-        setSnapshot(
-            DashboardSnapshot(
-                providers: snapshot.providers,
-                worstHealth: snapshot.worstHealth,
-                settings: settings,
-                busyRexPanes: snapshot.busyRexPanes,
-                pendingAlerts: snapshot.pendingAlerts
-            )
-        )
+        settingsGeneration &+= 1
+        let generation = settingsGeneration
+        setSnapshot(Self.recomputingLevels(for: snapshot, settings: settings))
         settingsSaveTask?.cancel()
         settingsSaveTask = Task {
             do {
                 let saved = try await Task.detached(priority: .userInitiated) {
                     try core.updateSettings(settings: settings)
                 }.value
-                guard !Task.isCancelled else { return }
-                setSnapshot(
-                    DashboardSnapshot(
-                        providers: snapshot.providers,
-                        worstHealth: snapshot.worstHealth,
-                        settings: saved,
-                        busyRexPanes: snapshot.busyRexPanes,
-                        pendingAlerts: snapshot.pendingAlerts
-                    )
-                )
+                guard !Task.isCancelled, self.settingsGeneration == generation else { return }
+                setSnapshot(Self.recomputingLevels(for: snapshot, settings: saved))
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.settingsGeneration == generation else { return }
                 setError(formatError(error))
             }
+        }
+    }
+
+    private static func recomputingLevels(
+        for snapshot: DashboardSnapshot,
+        settings: AppSettings,
+        now: Date = Date()
+    ) -> DashboardSnapshot {
+        let caution = settings.cautionThresholdPercent
+        let low = settings.lowThresholdPercent
+        var overallWorst: UsageLevel = .unknown
+
+        let providers = snapshot.providers.map { card in
+            let accounts = card.accounts.map { acct in
+                let tightest =
+                    acct.usage.windows
+                    .map { Presentation.effectiveRemainingPercent(for: $0, now: now) }
+                    .min() ?? acct.tightestRemainingPercent
+                let level: UsageLevel =
+                    tightest.map {
+                        Presentation.windowLevel(
+                            remainingPercent: $0,
+                            cautionThreshold: caution,
+                            lowThreshold: low
+                        )
+                    } ?? .unknown
+                return AccountView(
+                    id: acct.id,
+                    provider: acct.provider,
+                    label: acct.label,
+                    email: acct.email,
+                    planName: acct.planName,
+                    manualResetAtIso: acct.manualResetAtIso,
+                    isActive: acct.isActive,
+                    capturedAtIso: acct.capturedAtIso,
+                    lastUsedAtIso: acct.lastUsedAtIso,
+                    usage: acct.usage,
+                    usageLevel: level,
+                    tightestRemainingPercent: tightest,
+                    nextResetAtIso: acct.nextResetAtIso
+                )
+            }
+            let cardLevel = accounts.first(where: \.isActive)?.usageLevel ?? .unknown
+            if severity(of: cardLevel) >= severity(of: overallWorst) {
+                overallWorst = cardLevel
+            }
+            return ProviderCard(
+                provider: card.provider,
+                activeAccountId: card.activeAccountId,
+                accounts: accounts,
+                worstLevel: cardLevel,
+                cliAvailable: card.cliAvailable,
+                guiAppRunning: card.guiAppRunning
+            )
+        }
+
+        return DashboardSnapshot(
+            providers: providers,
+            worstLevel: overallWorst,
+            settings: settings,
+            busyRexPanes: snapshot.busyRexPanes
+        )
+    }
+
+    private static func severity(of level: UsageLevel) -> UInt8 {
+        switch level {
+        case .out: 4
+        case .low: 3
+        case .caution: 2
+        case .healthy: 1
+        case .unknown: 0
         }
     }
 
@@ -431,8 +489,6 @@ extension AppModel {
                 return "Account '\(label)' already exists for \(provider)."
             case .NoActiveSession(let provider, let detail):
                 return "No active \(provider) session: \(detail)"
-            case .InvalidReserveFloor(let percent):
-                return "Invalid reserve floor: \(percent)%."
             case .Keychain(let message),
                 .Io(let message),
                 .Serialization(let message),

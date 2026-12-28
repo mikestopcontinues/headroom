@@ -7,17 +7,16 @@ use crate::error::{CoreError, CoreResult};
 use crate::importers::run_all_importers;
 use crate::model::{
     AccountRecord, AccountView, AddAccountPrep, AppSettings, DashboardSnapshot, ImportReport,
-    PersistedState, Provider, ProviderCard, ReserveAlert, ReserveHealth, ResetOutcome, RexPaneInfo,
-    SwitchOutcome, UsageSnapshot,
+    PersistedState, Provider, ProviderCard, ResetOutcome, RexPaneInfo, SwitchOutcome, UsageLevel,
+    UsageSnapshot,
 };
 use crate::process::{
     DEFAULT_QUIT_TIMEOUT, MacOsProcessController, ProcessController, resolve_cli_binary,
 };
 use crate::providers::adapter_for;
 use crate::providers::codex::CODEX_DAEMON_PATTERN;
-use crate::reserve::{
-    best_fallback_account, evaluate_alert_transition, evaluate_health, next_reset_iso,
-    tightest_remaining,
+use crate::quota::{
+    evaluate_usage_level, next_reset_iso_at, normalize_thresholds, tightest_remaining_at,
 };
 use crate::rex::{CliRexController, RexController};
 use crate::store::{KeychainStore, MacOsKeychain, StorePaths};
@@ -28,7 +27,6 @@ pub struct HeadroomCore {
     paths: StorePaths,
     /// In-process serialization lock paired with cross-process `DataDirLock` on disk.
     tx_lock: Mutex<()>,
-    pending_alerts: Mutex<Vec<ReserveAlert>>,
     keychain: Arc<dyn KeychainStore>,
     process: Arc<dyn ProcessController>,
     rex: Arc<dyn RexController>,
@@ -47,7 +45,6 @@ impl HeadroomCore {
         Ok(Self {
             paths,
             tx_lock: Mutex::new(()),
-            pending_alerts: Mutex::new(Vec::new()),
             keychain,
             process,
             rex,
@@ -94,27 +91,23 @@ impl HeadroomCore {
         })
     }
 
-    fn drain_pending_alerts(&self) -> Vec<ReserveAlert> {
-        self.pending_alerts
-            .lock()
-            .map_or_default(|mut guard| std::mem::take(&mut *guard))
-    }
-
-    fn push_pending_alerts(&self, alerts: Vec<ReserveAlert>) {
-        if alerts.is_empty() {
-            return;
-        }
-        if let Ok(mut guard) = self.pending_alerts.lock() {
-            guard.extend(alerts);
-        }
-    }
-
-    fn to_account_view(record: &AccountRecord) -> AccountView {
-        let tightest =
-            tightest_remaining(&record.usage.windows).or(record.usage.tightest_remaining_percent);
-        let next_reset =
-            next_reset_iso(&record.usage.windows, record.manual_reset_at_iso.as_deref());
-        let health = evaluate_health(tightest, record.reserve_floor_percent);
+    fn to_account_view(
+        record: &AccountRecord,
+        settings: &AppSettings,
+        now: Timestamp,
+    ) -> AccountView {
+        let tightest = tightest_remaining_at(&record.usage.windows, now)
+            .or(record.usage.tightest_remaining_percent);
+        let next_reset = next_reset_iso_at(
+            &record.usage.windows,
+            record.manual_reset_at_iso.as_deref(),
+            now,
+        );
+        let level = evaluate_usage_level(
+            tightest,
+            settings.caution_threshold_percent,
+            settings.low_threshold_percent,
+        );
         AccountView {
             id: record.id.clone(),
             provider: record.provider,
@@ -124,13 +117,12 @@ impl HeadroomCore {
                 .plan_name
                 .clone()
                 .or_else(|| record.usage.plan_name.clone()),
-            reserve_floor_percent: record.reserve_floor_percent,
             manual_reset_at_iso: record.manual_reset_at_iso.clone(),
             is_active: record.is_active,
             captured_at_iso: record.captured_at_iso.clone(),
             last_used_at_iso: record.last_used_at_iso.clone(),
             usage: record.usage.clone(),
-            reserve_health: health,
+            usage_level: level,
             tightest_remaining_percent: tightest,
             next_reset_at_iso: next_reset,
         }
@@ -141,6 +133,7 @@ impl HeadroomCore {
         state: &PersistedState,
         settings: AppSettings,
     ) -> DashboardSnapshot {
+        let now = Timestamp::now();
         // Run external OS & Rex probes outside any file/state lock.
         let busy_rex_panes = self
             .rex
@@ -151,14 +144,14 @@ impl HeadroomCore {
             .collect();
 
         let mut cards = Vec::with_capacity(Provider::ALL.len());
-        let mut overall_worst = ReserveHealth::Unknown;
+        let mut overall_worst = UsageLevel::Unknown;
 
         for provider in Provider::ALL {
             let mut accounts: Vec<AccountView> = state
                 .accounts
                 .iter()
                 .filter(|a| a.provider == provider)
-                .map(Self::to_account_view)
+                .map(|a| Self::to_account_view(a, &settings, now))
                 .collect();
 
             accounts.sort_by(|a, b| {
@@ -169,12 +162,12 @@ impl HeadroomCore {
             });
 
             let active_account_id = accounts.iter().find(|a| a.is_active).map(|a| a.id.clone());
-            let card_health = accounts
+            let card_level = accounts
                 .iter()
                 .find(|a| a.is_active)
-                .map_or(ReserveHealth::Unknown, |a| a.reserve_health);
+                .map_or(UsageLevel::Unknown, |a| a.usage_level);
 
-            overall_worst = ReserveHealth::worst(overall_worst, card_health);
+            overall_worst = UsageLevel::worst(overall_worst, card_level);
 
             let cli_available = self.process.cli_available(provider.cli_binary());
             let gui_app_running = self
@@ -186,19 +179,17 @@ impl HeadroomCore {
                 provider,
                 active_account_id,
                 accounts,
-                worst_health: card_health,
+                worst_level: card_level,
                 cli_available,
                 gui_app_running,
             });
         }
 
-        let alerts = self.drain_pending_alerts();
         DashboardSnapshot {
             providers: cards,
-            worst_health: overall_worst,
+            worst_level: overall_worst,
             settings,
             busy_rex_panes,
-            pending_alerts: alerts,
         }
     }
 
@@ -269,20 +260,30 @@ impl HeadroomCore {
             .filter(|a| provider_filter.is_none_or(|p| a.provider == p))
             .collect();
 
-        // Perform network / CLI fetches outside the file and state locks.
-        let mut fetched: Vec<(String, UsageSnapshot)> = Vec::with_capacity(targets.len());
-        for acct in &targets {
-            let snap = self.usage.fetch_account_usage(
-                &self.paths,
-                self.keychain.as_ref(),
-                acct,
-                force,
-                max_age_seconds,
-            );
-            fetched.push((acct.id.clone(), snap));
-        }
+        // Perform network / CLI fetches concurrently outside the file and state locks.
+        let fetched: Vec<(String, UsageSnapshot)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = targets
+                .iter()
+                .map(|acct| {
+                    scope.spawn(move || {
+                        let snap = self.usage.fetch_account_usage(
+                            &self.paths,
+                            self.keychain.as_ref(),
+                            acct,
+                            force,
+                            max_age_seconds,
+                        );
+                        (acct.id.clone(), snap)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok())
+                .collect()
+        });
 
-        let (updated_state, updated_settings, new_alerts) =
+        let (updated_state, updated_settings) =
             self.with_locked_store(|fresh_state, fresh_settings| {
                 for (id, snap) in fetched {
                     if let Some(acct) = fresh_state.accounts.iter_mut().find(|a| a.id == id) {
@@ -293,44 +294,9 @@ impl HeadroomCore {
                     }
                 }
 
-                let mut alerts = Vec::new();
-                for provider in Provider::ALL {
-                    let provider_accounts: Vec<AccountRecord> = fresh_state
-                        .accounts
-                        .iter()
-                        .filter(|a| a.provider == provider)
-                        .cloned()
-                        .collect();
-
-                    if let Some(active_idx) = fresh_state
-                        .accounts
-                        .iter()
-                        .position(|a| a.provider == provider && a.is_active)
-                    {
-                        let active_id = fresh_state.accounts[active_idx].id.clone();
-                        let fallback = best_fallback_account(&provider_accounts, &active_id)
-                            .map(|f| (f.id.clone(), f.label.clone()));
-                        let fallback_ref = fallback
-                            .as_ref()
-                            .map(|(id, label)| (id.as_str(), label.as_str()));
-
-                        if let Some(alert) = evaluate_alert_transition(
-                            &mut fresh_state.accounts[active_idx],
-                            fallback_ref,
-                        ) {
-                            alerts.push(alert);
-                        }
-                    }
-                }
-
-                Ok((
-                    (fresh_state.clone(), fresh_settings.clone(), alerts),
-                    true,
-                    false,
-                ))
+                Ok(((fresh_state.clone(), fresh_settings.clone()), true, false))
             })?;
 
-        self.push_pending_alerts(new_alerts);
         Ok(self.build_dashboard_unlocked(&updated_state, updated_settings))
     }
 }
@@ -383,14 +349,8 @@ impl HeadroomCore {
         &self,
         provider: Provider,
         label: String,
-        reserve_floor_percent: u8,
     ) -> CoreResult<AccountView> {
-        if reserve_floor_percent > 95 {
-            return Err(CoreError::InvalidReserveFloor {
-                percent: reserve_floor_percent,
-            });
-        }
-        self.with_locked_store(|state, _settings| {
+        self.with_locked_store(|state, settings| {
             let trimmed_label = label.trim().to_owned();
             let existing_idx = if trimmed_label.is_empty() {
                 None
@@ -426,7 +386,8 @@ impl HeadroomCore {
                 existing.is_active = false;
             }
 
-            let now = Timestamp::now().to_string();
+            let now_ts = Timestamp::now();
+            let now = now_ts.to_string();
             let view = if let Some(idx) = existing_idx {
                 let rec = &mut state.accounts[idx];
                 rec.label = final_label;
@@ -439,11 +400,10 @@ impl HeadroomCore {
                 if meta.plan_name.is_some() {
                     rec.plan_name = meta.plan_name;
                 }
-                rec.reserve_floor_percent = reserve_floor_percent;
                 rec.is_active = true;
                 rec.captured_at_iso.clone_from(&now);
                 rec.last_used_at_iso = Some(now);
-                Self::to_account_view(rec)
+                Self::to_account_view(rec, settings, now_ts)
             } else {
                 let rec = AccountRecord {
                     id: slot_id,
@@ -452,16 +412,13 @@ impl HeadroomCore {
                     email: meta.email,
                     external_account_id: meta.external_account_id,
                     plan_name: meta.plan_name,
-                    reserve_floor_percent,
                     manual_reset_at_iso: None,
                     is_active: true,
                     captured_at_iso: now.clone(),
                     last_used_at_iso: Some(now),
                     usage: UsageSnapshot::default(),
-                    last_notified_reset_key: None,
-                    alert_armed: true,
                 };
-                let view = Self::to_account_view(&rec);
+                let view = Self::to_account_view(&rec, settings, now_ts);
                 state.accounts.push(rec);
                 view
             };
@@ -610,39 +567,19 @@ impl HeadroomCore {
         self.rex.restart_pane(&pane)
     }
 
-    pub fn set_reserve_floor(
-        &self,
-        provider: Provider,
-        account_id: String,
-        floor_percent: u8,
-    ) -> CoreResult<AccountView> {
-        if floor_percent > 95 {
-            return Err(CoreError::InvalidReserveFloor {
-                percent: floor_percent,
-            });
-        }
-        self.with_locked_store(|state, _settings| {
-            let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
-            state.accounts[idx].reserve_floor_percent = floor_percent;
-            state.accounts[idx].alert_armed = true;
-            let view = Self::to_account_view(&state.accounts[idx]);
-            Ok((view, true, false))
-        })
-    }
-
     pub fn set_manual_reset_date(
         &self,
         provider: Provider,
         account_id: String,
         reset_at_iso: Option<String>,
     ) -> CoreResult<AccountView> {
-        self.with_locked_store(|state, _settings| {
+        self.with_locked_store(|state, settings| {
             let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
             let normalized = reset_at_iso
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty());
             state.accounts[idx].manual_reset_at_iso = normalized;
-            let view = Self::to_account_view(&state.accounts[idx]);
+            let view = Self::to_account_view(&state.accounts[idx], settings, Timestamp::now());
             Ok((view, true, false))
         })
     }
@@ -659,10 +596,10 @@ impl HeadroomCore {
                 message: "Account label cannot be empty".to_owned(),
             });
         }
-        self.with_locked_store(|state, _settings| {
+        self.with_locked_store(|state, settings| {
             let idx = Self::find_account_index(&state.accounts, provider, &account_id)?;
             state.accounts[idx].label = trimmed;
-            let view = Self::to_account_view(&state.accounts[idx]);
+            let view = Self::to_account_view(&state.accounts[idx], settings, Timestamp::now());
             Ok((view, true, false))
         })
     }
@@ -679,6 +616,12 @@ impl HeadroomCore {
 
     pub fn update_settings(&self, mut settings: AppSettings) -> CoreResult<AppSettings> {
         settings.poll_interval_minutes = settings.poll_interval_minutes.clamp(1, 60);
+        let (caution, low) = normalize_thresholds(
+            settings.caution_threshold_percent,
+            settings.low_threshold_percent,
+        );
+        settings.caution_threshold_percent = caution;
+        settings.low_threshold_percent = low;
         let mut deduped = Vec::with_capacity(settings.pinned_providers.len());
         for provider in settings.pinned_providers {
             if !deduped.contains(&provider) {
@@ -760,14 +703,11 @@ impl HeadroomCore {
                         email: meta.email,
                         external_account_id: meta.external_account_id,
                         plan_name: meta.plan_name,
-                        reserve_floor_percent: 0,
                         manual_reset_at_iso: None,
                         is_active: false,
                         captured_at_iso: now,
                         last_used_at_iso: None,
                         usage: UsageSnapshot::default(),
-                        last_notified_reset_key: None,
-                        alert_armed: true,
                     });
                 }
             }
@@ -980,10 +920,10 @@ mod tests {
                     label: "5-hour".to_owned(),
                     kind: QuotaWindowKind::FiveHour,
                     remaining_percent: self.remaining,
-                    resets_at_iso: Some("2026-12-20T00:00:00Z".to_owned()),
+                    resets_at_iso: Some("2099-12-20T00:00:00Z".to_owned()),
                 }],
                 tightest_remaining_percent: Some(self.remaining),
-                next_reset_at_iso: Some("2026-12-20T00:00:00Z".to_owned()),
+                next_reset_at_iso: Some("2099-12-20T00:00:00Z".to_owned()),
                 fetched_at_iso: Some("2026-12-19T18:00:00Z".to_owned()),
                 plan_name: Some("Pro".to_owned()),
                 error_message: None,
@@ -1059,11 +999,10 @@ mod tests {
 
         let grok_auth = paths.home_dir.join(".grok/auth.json");
         atomic_write_bytes(&grok_auth, br#"{"xai::1":{"access_token":"tok-a"}}"#, 0o600)?;
-        let acct_a =
-            core.capture_current_account(Provider::GrokBuild, "Personal".to_owned(), 20)?;
+        let acct_a = core.capture_current_account(Provider::GrokBuild, "Personal".to_owned())?;
 
         atomic_write_bytes(&grok_auth, br#"{"xai::2":{"access_token":"tok-b"}}"#, 0o600)?;
-        let _acct_b = core.capture_current_account(Provider::GrokBuild, "Project".to_owned(), 0)?;
+        let _acct_b = core.capture_current_account(Provider::GrokBuild, "Project".to_owned())?;
 
         // Cross-process visibility test: a second HeadroomCore instance over the same data dir
         // immediately sees accounts created by the first instance without clobbering.
@@ -1090,13 +1029,17 @@ mod tests {
         assert_eq!(outcome.busy_rex_panes[0].block_id, "b-busy");
         assert!(fs_err::read_to_string(&grok_auth)?.contains("tok-a"));
 
-        // Refreshing usage (18% <= 20% floor) should emit a single ReserveAlert with Project fallback!
+        // Refreshing usage (18% <= 20% default Low threshold) should report UsageLevel::Low.
         let dash = core.refresh_usage(Some(Provider::GrokBuild), true)?;
-        assert_eq!(dash.pending_alerts.len(), 1);
-        assert_eq!(
-            dash.pending_alerts[0].fallback_account_label.as_deref(),
-            Some("Project")
-        );
+        assert_eq!(dash.worst_level, UsageLevel::Low);
+
+        // Raising/lowering global thresholds updates UsageLevel dynamically without per-account floors.
+        let mut settings = dash.settings;
+        settings.caution_threshold_percent = 50;
+        settings.low_threshold_percent = 15;
+        core.update_settings(settings)?;
+        let updated_dash = core.dashboard()?;
+        assert_eq!(updated_dash.worst_level, UsageLevel::Caution);
 
         Ok(())
     }

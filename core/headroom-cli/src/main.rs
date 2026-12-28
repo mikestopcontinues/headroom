@@ -3,13 +3,13 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use headroom_core::handle::HeadroomCore;
-use headroom_core::model::{Provider, ReserveHealth};
+use headroom_core::model::{Provider, UsageLevel};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "headroom",
     version,
-    about = "Switch AI subscriptions, restart apps & idle Rex panes, and protect personal reserve capacity"
+    about = "Switch AI subscriptions, restart apps & idle Rex panes, and monitor usage headroom"
 )]
 struct Cli {
     /// Override data directory (defaults to ~/Library/Application Support/Headroom or `HEADROOM_DATA_DIR`)
@@ -61,8 +61,6 @@ enum Commands {
         provider: ProviderArg,
         #[arg(short, long, default_value = "")]
         label: String,
-        #[arg(short, long, default_value_t = 0)]
-        floor: u8,
         #[arg(long)]
         force_quit: bool,
     },
@@ -71,8 +69,6 @@ enum Commands {
         provider: ProviderArg,
         #[arg(short, long, default_value = "")]
         label: String,
-        #[arg(short, long, default_value_t = 0)]
-        floor: u8,
     },
     /// Switch to a saved account and restart running GUI apps and idle Rex CLI panes
     Switch {
@@ -83,12 +79,6 @@ enum Commands {
     },
     /// Run a provider's official CLI login flow
     Login { provider: ProviderArg },
-    /// Set an account's minimum remaining reserve floor (0-95%)
-    Reserve {
-        provider: ProviderArg,
-        account: String,
-        floor_percent: u8,
-    },
     /// Set or clear an account's optional manual reset date (RFC3339 or YYYY-MM-DD)
     ResetDate {
         provider: ProviderArg,
@@ -120,12 +110,13 @@ enum Commands {
     },
 }
 
-fn health_badge(health: ReserveHealth) -> &'static str {
-    match health {
-        ReserveHealth::Healthy => "OK",
-        ReserveHealth::Approaching => "NEAR FLOOR",
-        ReserveHealth::Breached => "FLOOR HIT",
-        ReserveHealth::Unknown => "--",
+fn level_badge(level: UsageLevel) -> &'static str {
+    match level {
+        UsageLevel::Healthy => "OK",
+        UsageLevel::Caution => "CAUTION",
+        UsageLevel::Low => "LOW",
+        UsageLevel::Out => "OUT",
+        UsageLevel::Unknown => "--",
     }
 }
 
@@ -166,24 +157,10 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             print_dashboard(&dash);
-            for alert in &dash.pending_alerts {
-                println!(
-                    "ALERT: {} ({}) at {:.0}% remaining (floor {}%){}",
-                    alert.provider.display_name(),
-                    alert.account_label,
-                    alert.remaining_percent,
-                    alert.reserve_floor_percent,
-                    alert
-                        .fallback_account_label
-                        .as_ref()
-                        .map_or_else(String::new, |fb| format!(" -> switch to {fb}"))
-                );
-            }
         }
         Commands::Add {
             provider,
             label,
-            floor,
             force_quit,
         } => {
             let prov: Provider = provider.into();
@@ -210,30 +187,24 @@ fn main() -> Result<()> {
                 bail!("`{}` exited with status {status}", prep.login_command);
             }
 
-            let view = core.capture_current_account(prov, label, floor)?;
+            let view = core.capture_current_account(prov, label)?;
             println!(
-                "Added {} account '{}' (floor: {}%)",
+                "Added {} account '{}'",
                 view.provider.display_name(),
-                view.label,
-                view.reserve_floor_percent
+                view.label
             );
             let _ = core.refresh_usage(Some(prov), true);
             if prep.gui_app_was_running {
                 let _ = core.relaunch_provider_app(prov);
             }
         }
-        Commands::Capture {
-            provider,
-            label,
-            floor,
-        } => {
-            let view = core.capture_current_account(provider.into(), label, floor)?;
+        Commands::Capture { provider, label } => {
+            let view = core.capture_current_account(provider.into(), label)?;
             println!(
-                "Captured {} slot '{}' (id: {}, floor: {}%)",
+                "Captured {} slot '{}' (id: {})",
                 view.provider.display_name(),
                 view.label,
-                view.id,
-                view.reserve_floor_percent
+                view.id
             );
         }
         Commands::Switch {
@@ -299,19 +270,6 @@ fn main() -> Result<()> {
             println!(
                 "Login finished. Run `headroom capture {} --label <name>` to save this account.",
                 prov.slug()
-            );
-        }
-        Commands::Reserve {
-            provider,
-            account,
-            floor_percent,
-        } => {
-            let view = core.set_reserve_floor(provider.into(), account, floor_percent)?;
-            println!(
-                "Updated {} '{}' reserve floor to {}%",
-                view.provider.display_name(),
-                view.label,
-                view.reserve_floor_percent
             );
         }
         Commands::ResetDate {
@@ -409,7 +367,7 @@ fn print_dashboard(dash: &headroom_core::model::DashboardSnapshot) {
         println!(
             "== {} [{}] ({}) ==",
             card.provider.display_name(),
-            health_badge(card.worst_health),
+            level_badge(card.worst_level),
             app_tag
         );
         if card.accounts.is_empty() {
@@ -421,11 +379,6 @@ fn print_dashboard(dash: &headroom_core::model::DashboardSnapshot) {
             let rem = acct
                 .tightest_remaining_percent
                 .map_or_else(|| "--".to_owned(), |v| format!("{v:.0}% left"));
-            let floor = if acct.reserve_floor_percent > 0 {
-                format!(" | floor {}%", acct.reserve_floor_percent)
-            } else {
-                String::new()
-            };
             let reset = acct
                 .next_reset_at_iso
                 .as_deref()
@@ -436,9 +389,9 @@ fn print_dashboard(dash: &headroom_core::model::DashboardSnapshot) {
                 String::new()
             };
             println!(
-                "  {marker} {} [{}]: {rem}{floor}{reset}{resets_avail}",
+                "  {marker} {} [{}]: {rem}{reset}{resets_avail}",
                 acct.label,
-                health_badge(acct.reserve_health)
+                level_badge(acct.usage_level)
             );
         }
     }

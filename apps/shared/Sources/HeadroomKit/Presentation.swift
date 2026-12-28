@@ -5,21 +5,24 @@ public struct PinnedBarMeter: Equatable, Sendable {
     public let provider: Provider
     public let weeklyRemaining: Double?
     public let fiveHourRemaining: Double?
-    public let reserveFloorPercent: UInt8
-    public let health: ReserveHealth
+    public let cautionThresholdPercent: UInt8
+    public let lowThresholdPercent: UInt8
+    public let level: UsageLevel
 
     public init(
         provider: Provider,
         weeklyRemaining: Double?,
         fiveHourRemaining: Double?,
-        reserveFloorPercent: UInt8,
-        health: ReserveHealth
+        cautionThresholdPercent: UInt8 = 40,
+        lowThresholdPercent: UInt8 = 20,
+        level: UsageLevel
     ) {
         self.provider = provider
         self.weeklyRemaining = weeklyRemaining
         self.fiveHourRemaining = fiveHourRemaining
-        self.reserveFloorPercent = reserveFloorPercent
-        self.health = health
+        self.cautionThresholdPercent = cautionThresholdPercent
+        self.lowThresholdPercent = lowThresholdPercent
+        self.level = level
     }
 }
 
@@ -148,22 +151,7 @@ public enum Presentation {
         return "Resets \(formatter.string(from: target))"
     }
 
-    public static func reserveAlertTitle(_ alert: ReserveAlert) -> String {
-        let provider = providerName(alert.provider)
-        let rem = max(0, min(100, Int(alert.remainingPercent.rounded())))
-        return "\(provider) (\(alert.accountLabel)) at \(rem)% left"
-    }
-
-    public static func reserveAlertBody(_ alert: ReserveAlert) -> String {
-        if let fallback = alert.fallbackAccountLabel {
-            return "Hit your \(alert.reserveFloorPercent)% personal reserve floor. "
-                + "Switch to \(fallback) to protect personal capacity."
-        }
-        return "Hit your \(alert.reserveFloorPercent)% personal reserve floor. "
-            + "Switch accounts to retain personal capacity."
-    }
-
-    /// Compact short label for per-meter progress rows (`5h`, `1w`, `Gem 5h`, `3P 1w`, etc.).
+    /// Compact short label for per-meter progress rows (`5h`, `1w`, `3P 5h`, `3P 1w`, etc.).
     public static func shortWindowLabel(for window: QuotaWindow) -> String {
         let trimmed = window.label.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
@@ -191,15 +179,48 @@ public enum Presentation {
         }
     }
 
-    /// Compact countdown matching `3h 42m` / `5d 06h` / `42m` for tight tabular meter rows.
+    /// Returns true once a window's known reset timestamp has elapsed.
+    public static func windowHasReset(_ window: QuotaWindow, now: Date = Date()) -> Bool {
+        guard let target = parseIsoDate(window.resetsAtIso) else { return false }
+        return target <= now
+    }
+
+    /// Returns a window's effective remaining capacity at `now`: once its reset time has passed,
+    /// the rolled-over window reflects `100%` until a fresh poll arrives.
+    public static func effectiveRemainingPercent(
+        for window: QuotaWindow,
+        now: Date = Date()
+    ) -> Double {
+        if windowHasReset(window, now: now) {
+            return 100.0
+        }
+        return max(0, min(100, window.remainingPercent))
+    }
+
+    /// Formats a remaining percentage for display so non-zero sub-1% capacity never displays as
+    /// `"0%"` (which is reserved for exhausted red bars).
+    public static func displayPercent(for remainingPercent: Double) -> Int {
+        if remainingPercent <= 0 {
+            return 0
+        }
+        if remainingPercent < 1 {
+            return 1
+        }
+        return min(100, Int(remainingPercent.rounded()))
+    }
+
+    /// Compact countdown matching `3h 42m` / `5d 06h` / `42m` / `<1m` / `Reset` for tabular rows.
     public static func formatCompactDuration(iso: String?, now: Date = Date()) -> String {
         guard let target = parseIsoDate(iso) else { return "--" }
         let seconds = Int(target.timeIntervalSince(now))
         if seconds <= 0 {
-            return "now"
+            return "Reset"
+        }
+        if seconds < 60 {
+            return "<1m"
         }
         if seconds < 3600 {
-            let minutes = max(1, seconds / 60)
+            let minutes = seconds / 60
             return "\(minutes)m"
         }
         if seconds < 86_400 {
@@ -212,18 +233,23 @@ public enum Presentation {
         return String(format: "%dd %02dh", days, hours)
     }
 
-    /// Evaluates an individual window's bar health against an account's reserve floor.
-    /// Amber spans `(floor, floor + 20%]` (so `>0%..=20%` when floor is `0%`), and `<= floor` is red.
-    public static func windowHealth(
+    /// Evaluates an individual window's 4-tier level against the global `Caution` (yellow) and
+    /// `Low` (orange) thresholds, with `Out` (red) reserved for `0%` remaining.
+    public static func windowLevel(
         remainingPercent: Double,
-        floorPercent: UInt8
-    ) -> ReserveHealth {
-        let floor = Double(floorPercent)
-        if remainingPercent <= floor {
-            return .breached
+        cautionThreshold: UInt8,
+        lowThreshold: UInt8
+    ) -> UsageLevel {
+        let clampedCaution = max(2, min(95, Int(cautionThreshold)))
+        let clampedLow = max(1, min(clampedCaution - 1, Int(lowThreshold)))
+        if remainingPercent <= 0 {
+            return .out
         }
-        if remainingPercent <= floor + 20.0 {
-            return .approaching
+        if remainingPercent <= Double(clampedLow) {
+            return .low
+        }
+        if remainingPercent <= Double(clampedCaution) {
+            return .caution
         }
         return .healthy
     }
@@ -232,24 +258,28 @@ public enum Presentation {
     public static func pinnedBarMeter(
         provider: Provider,
         account: AccountView?,
-        health: ReserveHealth
+        level: UsageLevel,
+        cautionThresholdPercent: UInt8 = 40,
+        lowThresholdPercent: UInt8 = 20,
+        now: Date = Date()
     ) -> PinnedBarMeter {
         guard let account else {
             return PinnedBarMeter(
                 provider: provider,
                 weeklyRemaining: nil,
                 fiveHourRemaining: nil,
-                reserveFloorPercent: 0,
-                health: health
+                cautionThresholdPercent: cautionThresholdPercent,
+                lowThresholdPercent: lowThresholdPercent,
+                level: level
             )
         }
         let weeklyMin = account.usage.windows
             .filter { $0.kind != .fiveHour }
-            .map { max(0, min(100, $0.remainingPercent)) }
+            .map { effectiveRemainingPercent(for: $0, now: now) }
             .min()
         let fiveHourMin = account.usage.windows
             .filter { $0.kind == .fiveHour }
-            .map { max(0, min(100, $0.remainingPercent)) }
+            .map { effectiveRemainingPercent(for: $0, now: now) }
             .min()
         let resolvedWeekly =
             weeklyMin ?? (fiveHourMin == nil ? account.tightestRemainingPercent : nil)
@@ -257,8 +287,9 @@ public enum Presentation {
             provider: provider,
             weeklyRemaining: resolvedWeekly,
             fiveHourRemaining: fiveHourMin,
-            reserveFloorPercent: account.reserveFloorPercent,
-            health: health
+            cautionThresholdPercent: cautionThresholdPercent,
+            lowThresholdPercent: lowThresholdPercent,
+            level: level
         )
     }
 

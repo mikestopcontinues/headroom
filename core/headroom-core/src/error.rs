@@ -16,9 +16,6 @@ pub enum CoreError {
     #[error("No active session detected for {provider}: {detail}")]
     NoActiveSession { provider: String, detail: String },
 
-    #[error("Reserve floor must be between 0 and 95 percent (got {percent})")]
-    InvalidReserveFloor { percent: u8 },
-
     #[error("Keychain error: {message}")]
     Keychain { message: String },
 

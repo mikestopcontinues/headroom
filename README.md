@@ -5,11 +5,11 @@
 <h1 align="center">Headroom</h1>
 
 <p align="center">
-  Native macOS menu bar utility &amp; CLI to switch AI subscriptions, restart running desktop apps and idle Rex panes, redeem banked resets, and protect personal reserve capacity.
+  Native macOS menu bar utility &amp; CLI to switch AI subscriptions, restart running desktop apps and idle Rex panes, redeem banked resets, and track usage headroom across accounts.
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/headroom.webp" width="385" alt="Headroom menu bar meters and popover showing Claude, Codex, Antigravity, and Grok Build accounts and reserve usage bars" />
+  <img src="assets/screenshots/headroom.webp" width="385" alt="Headroom menu bar meters and popover showing Claude, Codex, Antigravity, and Grok Build accounts and usage bars" />
 </p>
 
 ---
@@ -17,8 +17,9 @@
 ## Features
 
 - **Per-provider account switching** for **Claude**, **Codex**, **Antigravity**, and **Grok Build** — saves refreshed tokens back to the vault before switching, quits and relaunches running desktop apps cleanly (aborting safely on timeout with manual **Force Quit & Retry**), and restarts idle [Rex](https://rex.superlogical.com) CLI panes with session resume while leaving busy panes untouched.
-- **Condensed menu bar meters:** Flat monochrome service icons paired with dual thin vertical bars (**`1w`** left, **`5h`** right) colored green / amber (within 20% of your reserve floor) / red (at or below floor). When unpinned, displays a compact AI pinched star + health dot.
-- **Personal reserve protection:** Configure a minimum `%` floor per account so project work never drains the capacity you keep for personal/mobile use — triggers a single macOS notification per reset window when crossed.
+- **Condensed menu bar meters:** Flat monochrome service icons paired with dual thin vertical bars (**`1w`** left, **`5h`** right) colored with Apple's adaptive system colors (green / yellow **Caution** / orange **Low** / red **Out**). When unpinned, displays a compact AI pinched star + status dot.
+- **Configurable usage thresholds:** Set global **Caution** (default 40%, yellow) and **Low** (default 20%, orange) bar thresholds in Settings, with red reserved for 0% exhausted limits and live countdown timers that roll over to `Reset` once a window expires.
+- **Live parked-account polling & automatic token refresh:** Refreshes OAuth tokens automatically across Claude, Codex, Grok Build, and parked Antigravity slots (using isolated file token storage for parked `agy` accounts without touching the live Keychain).
 - **Banked rate-limit resets (`Reset (N)`):** Detects and redeems available banked rate-limit reset credits on Codex, Claude, and Grok Build directly from the popover or CLI.
 - **Zero-revocation enrollment (`+` / `headroom add`):** Parks your active account safely, clears only local credentials without calling server-side logout/revocation, runs the official login flow in your default terminal, and auto-captures the new account.
 - **Private & local-first:** Parked OAuth secrets live in macOS Keychain via `Security.framework`, targeted Electron session files live in a `chmod 700` vault, and no browser cookies are ever read.
@@ -86,7 +87,6 @@ headroom status                                    # Active accounts, usage & bu
 headroom usage --force                             # Force-refresh usage across all accounts
 headroom add antigravity                           # Park current account, sign into a new one & auto-capture
 headroom switch claude user@example.com            # Switch account, restart app & idle Rex panes
-headroom reserve codex user@example.com 20         # Set a 20% minimum personal reserve floor
 headroom reset codex user@example.com              # Redeem an available banked rate-limit reset credit
 headroom rex                                       # Inspect active AI CLI panes in Rex
 ```

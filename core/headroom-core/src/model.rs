@@ -88,19 +88,21 @@ impl Provider {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, uniffi::Enum,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum ReserveHealth {
+pub enum UsageLevel {
     Healthy,
-    Approaching,
-    Breached,
+    Caution,
+    Low,
+    Out,
     Unknown,
 }
 
-impl ReserveHealth {
+impl UsageLevel {
     /// Severity rank for aggregating worst-case menu bar indicator.
     pub const fn severity(self) -> u8 {
         match self {
-            Self::Breached => 3,
-            Self::Approaching => 2,
+            Self::Out => 4,
+            Self::Low => 3,
+            Self::Caution => 2,
             Self::Healthy => 1,
             Self::Unknown => 0,
         }
@@ -203,21 +205,12 @@ pub struct AccountRecord {
     pub email: Option<String>,
     pub external_account_id: Option<String>,
     pub plan_name: Option<String>,
-    pub reserve_floor_percent: u8,
     pub manual_reset_at_iso: Option<String>,
     pub is_active: bool,
     pub captured_at_iso: String,
     pub last_used_at_iso: Option<String>,
     #[serde(default)]
     pub usage: UsageSnapshot,
-    #[serde(default)]
-    pub last_notified_reset_key: Option<String>,
-    #[serde(default = "default_true")]
-    pub alert_armed: bool,
-}
-
-const fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
@@ -227,13 +220,12 @@ pub struct AccountView {
     pub label: String,
     pub email: Option<String>,
     pub plan_name: Option<String>,
-    pub reserve_floor_percent: u8,
     pub manual_reset_at_iso: Option<String>,
     pub is_active: bool,
     pub captured_at_iso: String,
     pub last_used_at_iso: Option<String>,
     pub usage: UsageSnapshot,
-    pub reserve_health: ReserveHealth,
+    pub usage_level: UsageLevel,
     pub tightest_remaining_percent: Option<f64>,
     pub next_reset_at_iso: Option<String>,
 }
@@ -243,7 +235,7 @@ pub struct ProviderCard {
     pub provider: Provider,
     pub active_account_id: Option<String>,
     pub accounts: Vec<AccountView>,
-    pub worst_health: ReserveHealth,
+    pub worst_level: UsageLevel,
     pub cli_available: bool,
     pub gui_app_running: bool,
 }
@@ -310,18 +302,6 @@ pub struct SwitchOutcome {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
-pub struct ReserveAlert {
-    pub provider: Provider,
-    pub account_id: String,
-    pub account_label: String,
-    pub remaining_percent: f64,
-    pub reserve_floor_percent: u8,
-    pub reset_at_iso: Option<String>,
-    pub fallback_account_id: Option<String>,
-    pub fallback_account_label: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct ImportReport {
     pub claude_cli_imported: u32,
@@ -333,12 +313,24 @@ pub struct ImportReport {
     pub warnings: Vec<String>,
 }
 
+const fn default_caution_threshold_percent() -> u8 {
+    crate::quota::DEFAULT_CAUTION_THRESHOLD_PERCENT
+}
+
+const fn default_low_threshold_percent() -> u8 {
+    crate::quota::DEFAULT_LOW_THRESHOLD_PERCENT
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct AppSettings {
     pub poll_interval_minutes: u32,
     pub pinned_providers: Vec<Provider>,
     pub launch_at_login: bool,
     pub restart_idle_rex_panes: bool,
+    #[serde(default = "default_caution_threshold_percent")]
+    pub caution_threshold_percent: u8,
+    #[serde(default = "default_low_threshold_percent")]
+    pub low_threshold_percent: u8,
 }
 
 impl Default for AppSettings {
@@ -348,6 +340,8 @@ impl Default for AppSettings {
             pinned_providers: Vec::new(),
             launch_at_login: false,
             restart_idle_rex_panes: true,
+            caution_threshold_percent: default_caution_threshold_percent(),
+            low_threshold_percent: default_low_threshold_percent(),
         }
     }
 }
@@ -355,10 +349,9 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct DashboardSnapshot {
     pub providers: Vec<ProviderCard>,
-    pub worst_health: ReserveHealth,
+    pub worst_level: UsageLevel,
     pub settings: AppSettings,
     pub busy_rex_panes: Vec<RexPaneInfo>,
-    pub pending_alerts: Vec<ReserveAlert>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

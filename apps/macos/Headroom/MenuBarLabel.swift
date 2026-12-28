@@ -7,19 +7,13 @@ import SwiftUI
 struct MenuBarLabel: View {
     let model: AppModel
 
-    private var iconColor: NSColor {
-        model.isDevBuild
-            ? NSColor.labelColor.withAlphaComponent(0.45)
-            : .labelColor
-    }
-
     var body: some View {
-        // When no providers are pinned, show the AI pinched star + health dot.
+        // When no providers are pinned, show the AI pinched star + status dot.
         // When providers are pinned, show only the pinned flat service marks +
-        // dual thin vertical bars (1w left, 5h right) always colored green/amber/red.
+        // dual thin vertical bars (1w left, 5h right) colored via Apple system colors.
         Image(
             nsImage: renderMenuBarStrip(
-                worstHealth: model.snapshot.worstHealth,
+                worstLevel: model.snapshot.worstLevel,
                 meters: model.pinnedBarMeters
             )
         )
@@ -27,13 +21,13 @@ struct MenuBarLabel: View {
     }
 
     private func renderMenuBarStrip(
-        worstHealth: ReserveHealth,
+        worstLevel: UsageLevel,
         meters: [PinnedBarMeter]
     ) -> NSImage {
         let barHeight: CGFloat = 22
 
         if meters.isEmpty {
-            return renderStarOnly(worstHealth: worstHealth, barHeight: barHeight)
+            return renderStarOnly(worstLevel: worstLevel, barHeight: barHeight)
         }
 
         let iconSize: CGFloat = 16.5
@@ -43,6 +37,7 @@ struct MenuBarLabel: View {
         let dualBarGap: CGFloat = 1.5
         let singleBarWidth: CGFloat = 4
         let meterHeight: CGFloat = 16
+        let isDev = model.isDevBuild
 
         let widths: [CGFloat] = meters.map { meter in
             let hasDual = meter.weeklyRemaining != nil && meter.fiveHourRemaining != nil
@@ -58,6 +53,8 @@ struct MenuBarLabel: View {
             size: NSSize(width: totalWidth, height: barHeight),
             flipped: false
         ) { _ in
+            let markColor: NSColor =
+                isDev ? NSColor.labelColor.withAlphaComponent(0.45) : .labelColor
             var cursorX: CGFloat = 0
             let barY = (barHeight - meterHeight) / 2
 
@@ -68,7 +65,7 @@ struct MenuBarLabel: View {
                     width: iconSize,
                     height: iconSize
                 )
-                ProviderIcon.drawMark(for: meter.provider, in: iconRect, color: iconColor)
+                ProviderIcon.drawMark(for: meter.provider, in: iconRect, color: markColor)
 
                 let barStartX = cursorX + iconSize + iconBarGap
                 if let weekly = meter.weeklyRemaining, let fiveHour = meter.fiveHourRemaining {
@@ -81,7 +78,8 @@ struct MenuBarLabel: View {
                             height: meterHeight
                         ),
                         remainingPercent: weekly,
-                        floorPercent: meter.reserveFloorPercent
+                        cautionThreshold: meter.cautionThresholdPercent,
+                        lowThreshold: meter.lowThresholdPercent
                     )
                     drawVerticalBar(
                         in: NSRect(
@@ -91,7 +89,8 @@ struct MenuBarLabel: View {
                             height: meterHeight
                         ),
                         remainingPercent: fiveHour,
-                        floorPercent: meter.reserveFloorPercent
+                        cautionThreshold: meter.cautionThresholdPercent,
+                        lowThreshold: meter.lowThresholdPercent
                     )
                 } else {
                     let singleRem = meter.weeklyRemaining ?? meter.fiveHourRemaining
@@ -103,7 +102,8 @@ struct MenuBarLabel: View {
                             height: meterHeight
                         ),
                         remainingPercent: singleRem,
-                        floorPercent: meter.reserveFloorPercent
+                        cautionThreshold: meter.cautionThresholdPercent,
+                        lowThreshold: meter.lowThresholdPercent
                     )
                 }
 
@@ -116,27 +116,30 @@ struct MenuBarLabel: View {
         return image
     }
 
-    private func renderStarOnly(worstHealth: ReserveHealth, barHeight: CGFloat) -> NSImage {
+    private func renderStarOnly(worstLevel: UsageLevel, barHeight: CGFloat) -> NSImage {
         let width: CGFloat = 21
-        let dotColor = healthNSColor(worstHealth)
+        let isDev = model.isDevBuild
         let image = NSImage(size: NSSize(width: width, height: barHeight), flipped: false) { _ in
+            let markColor: NSColor =
+                isDev ? NSColor.labelColor.withAlphaComponent(0.45) : .labelColor
             let starRect = NSRect(x: 0.5, y: (barHeight - 17) / 2, width: 17, height: 17)
-            ProviderIcon.drawPinchedStar(in: starRect, color: iconColor)
-            if let dotColor {
+            ProviderIcon.drawPinchedStar(in: starRect, color: markColor)
+            if let dotColor = levelNSColor(worstLevel) {
                 let dotRect = NSRect(x: width - 6, y: 2.5, width: 5.5, height: 5.5)
                 dotColor.setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
             }
             return true
         }
-        image.isTemplate = (!model.isDevBuild && worstHealth == .unknown)
+        image.isTemplate = (!isDev && worstLevel == .unknown)
         return image
     }
 
     private func drawVerticalBar(
         in rect: NSRect,
         remainingPercent: Double?,
-        floorPercent: UInt8
+        cautionThreshold: UInt8,
+        lowThreshold: UInt8
     ) {
         let radius = rect.width / 2
         let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
@@ -145,12 +148,13 @@ struct MenuBarLabel: View {
 
         if let remainingPercent {
             let clamped = max(0, min(100, remainingPercent))
-            let health = Presentation.windowHealth(
+            let level = Presentation.windowLevel(
                 remainingPercent: clamped,
-                floorPercent: floorPercent
+                cautionThreshold: cautionThreshold,
+                lowThreshold: lowThreshold
             )
             let fillHeight = rect.height * CGFloat(clamped / 100.0)
-            let visibleFill = (health == .breached) ? max(2.5, fillHeight) : fillHeight
+            let visibleFill = (level == .out) ? max(2.5, fillHeight) : fillHeight
             if visibleFill > 0.5 {
                 let fillRect = NSRect(
                     x: rect.minX,
@@ -163,32 +167,36 @@ struct MenuBarLabel: View {
                     xRadius: radius,
                     yRadius: radius
                 )
-                meterBarColor(for: health).setFill()
+                meterBarColor(for: level).setFill()
                 fillPath.fill()
             }
         }
     }
 
-    private func meterBarColor(for health: ReserveHealth) -> NSColor {
-        switch health {
+    private func meterBarColor(for level: UsageLevel) -> NSColor {
+        switch level {
         case .healthy:
             return .systemGreen
-        case .approaching:
+        case .caution:
+            return .systemYellow
+        case .low:
             return .systemOrange
-        case .breached:
+        case .out:
             return .systemRed
         case .unknown:
             return .secondaryLabelColor
         }
     }
 
-    private func healthNSColor(_ health: ReserveHealth) -> NSColor? {
-        switch health {
+    private func levelNSColor(_ level: UsageLevel) -> NSColor? {
+        switch level {
         case .healthy:
             return .systemGreen
-        case .approaching:
+        case .caution:
+            return .systemYellow
+        case .low:
             return .systemOrange
-        case .breached:
+        case .out:
             return .systemRed
         case .unknown:
             return nil
