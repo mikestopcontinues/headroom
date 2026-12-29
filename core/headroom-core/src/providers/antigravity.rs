@@ -5,9 +5,11 @@
     clippy::wildcard_enum_match_arm
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use fs_err as fs;
 use serde_json::Value;
 
@@ -23,6 +25,7 @@ use crate::vault::{read_slot_secret, write_slot_secret};
 
 pub const ANTIGRAVITY_KEYCHAIN_SERVICE: &str = "gemini";
 pub const ANTIGRAVITY_KEYCHAIN_ACCOUNT: &str = "antigravity-unified";
+pub const GO_KEYRING_BASE64_PREFIX: &str = "go-keyring-base64:";
 
 const ANTIGRAVITY_LOGIN_FILES: [&str; 4] = [
     "Cookies",
@@ -48,6 +51,84 @@ pub fn antigravity_unified_session_path(paths: &StorePaths) -> PathBuf {
         .home_dir
         .join(".gemini")
         .join("antigravity-unified-session")
+}
+
+pub fn antigravity_isolated_token_path(home_dir: &Path) -> PathBuf {
+    home_dir
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("antigravity-oauth-token-unified")
+}
+
+pub fn decode_antigravity_keyring_payload(stored: &str) -> Option<(Vec<u8>, bool)> {
+    let trimmed = stored.trim();
+    if let Some(encoded) = trimmed.strip_prefix(GO_KEYRING_BASE64_PREFIX) {
+        let bytes = BASE64_STANDARD.decode(encoded.trim()).ok()?;
+        Some((bytes, true))
+    } else if trimmed.starts_with('{') {
+        Some((trimmed.as_bytes().to_vec(), false))
+    } else {
+        None
+    }
+}
+
+pub fn encode_antigravity_keyring_payload(
+    json_bytes: &[u8],
+    use_go_keyring_prefix: bool,
+) -> String {
+    if use_go_keyring_prefix {
+        format!(
+            "{GO_KEYRING_BASE64_PREFIX}{}",
+            BASE64_STANDARD.encode(json_bytes)
+        )
+    } else {
+        String::from_utf8_lossy(json_bytes).into_owned()
+    }
+}
+
+pub fn validate_antigravity_token_json(json_bytes: &[u8]) -> CoreResult<()> {
+    let val: Value = serde_json::from_slice(json_bytes).map_err(|err| CoreError::Usage {
+        message: format!("Isolated Antigravity token file is not valid JSON: {err}"),
+    })?;
+    let has_token = val
+        .get("token")
+        .and_then(Value::as_object)
+        .is_some_and(|tok| {
+            tok.get("access_token")
+                .or_else(|| tok.get("refresh_token"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        });
+    if !has_token {
+        return Err(CoreError::Usage {
+            message: "Isolated Antigravity token file is missing OAuth token fields".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+pub fn parse_agy_status_email(stdout: &str) -> Option<String> {
+    // Expected format: "Signed in as user@example.com (Google OAuth)."
+    let after = stdout.split("Signed in as ").nth(1)?;
+    let email = after.split_whitespace().next()?.trim();
+    if email.contains('@') {
+        Some(email.to_owned())
+    } else {
+        None
+    }
+}
+
+pub fn query_agy_status_email_in_home(agy_bin: &Path, isolated_home: &Path) -> Option<String> {
+    let output = Command::new(agy_bin)
+        .args(["--no-server", "login", "--status"])
+        .env("HOME", isolated_home)
+        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_agy_status_email(&String::from_utf8_lossy(&output.stdout))
 }
 
 impl ProviderAdapter for AntigravityAdapter {
@@ -240,13 +321,5 @@ fn query_agy_status_email() -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // Expected format: "Signed in as user@example.com (Google OAuth)."
-    let after = stdout.split("Signed in as ").nth(1)?;
-    let email = after.split_whitespace().next()?.trim();
-    if email.contains('@') {
-        Some(email.to_owned())
-    } else {
-        None
-    }
+    parse_agy_status_email(&String::from_utf8_lossy(&output.stdout))
 }

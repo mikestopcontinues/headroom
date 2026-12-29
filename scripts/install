@@ -88,6 +88,7 @@ sign_identity="$(security find-identity -v -p codesigning | awk '/Developer ID A
 if [[ -n "$sign_identity" ]]; then
     sign_nested_sparkle "$sign_identity"
     codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
+        --identifier "dev.headroom.Headroom.cli" \
         "$staging/Contents/MacOS/cli"
     codesign --force --options runtime --timestamp=none --sign "$sign_identity" \
         --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \

@@ -11,7 +11,7 @@ use std::sync::Once;
 use std::time::Duration;
 
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fs_err as fs;
 use jiff::{Span, Timestamp};
 use reqwest::blocking::Client;
@@ -23,7 +23,10 @@ use crate::model::{
     AccountRecord, Provider, QuotaWindow, QuotaWindowKind, ResetOutcome, UsageSnapshot, UsageStatus,
 };
 use crate::process::resolve_cli_binary;
-use crate::providers::antigravity::{ANTIGRAVITY_KEYCHAIN_ACCOUNT, ANTIGRAVITY_KEYCHAIN_SERVICE};
+use crate::providers::antigravity::{
+    ANTIGRAVITY_KEYCHAIN_ACCOUNT, ANTIGRAVITY_KEYCHAIN_SERVICE, antigravity_isolated_token_path,
+    decode_antigravity_keyring_payload, encode_antigravity_keyring_payload,
+};
 use crate::providers::claude::{claude_credentials_file_path, claude_keychain_service};
 use crate::providers::codex::codex_auth_path;
 use crate::providers::grok_build::grok_auth_path;
@@ -42,7 +45,6 @@ const CLAUDE_OAUTH_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const CLAUDE_OAUTH_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const CODEX_OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CODEX_OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
-const GO_KEYRING_BASE64_PREFIX: &str = "go-keyring-base64:";
 
 static TLS_PROVIDER_INIT: Once = Once::new();
 
@@ -664,9 +666,12 @@ impl LiveUsageFetcher {
         };
         let _ = fs::set_permissions(tmp_home.path(), std::fs::Permissions::from_mode(0o700));
 
-        let agy_dir = tmp_home.path().join(".gemini").join("antigravity-cli");
-        let token_path = agy_dir.join("antigravity-oauth-token-unified");
-        let session_path = agy_dir.join("antigravity-oauth-token-unified-session");
+        let token_path = antigravity_isolated_token_path(tmp_home.path());
+        let session_path = tmp_home
+            .path()
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("antigravity-oauth-token-unified-session");
         if atomic_write_bytes(&token_path, &decoded_json, 0o600).is_err()
             || atomic_write_bytes(&session_path, b"", 0o600).is_err()
         {
@@ -1156,29 +1161,6 @@ fn refresh_codex_oauth_token(
     apply_codex_token_refresh(raw, &body, now)
 }
 
-fn decode_antigravity_keyring_payload(stored: &str) -> Option<(Vec<u8>, bool)> {
-    let trimmed = stored.trim();
-    if let Some(encoded) = trimmed.strip_prefix(GO_KEYRING_BASE64_PREFIX) {
-        let bytes = BASE64_STANDARD.decode(encoded.trim()).ok()?;
-        Some((bytes, true))
-    } else if trimmed.starts_with('{') {
-        Some((trimmed.as_bytes().to_vec(), false))
-    } else {
-        None
-    }
-}
-
-fn encode_antigravity_keyring_payload(json_bytes: &[u8], use_go_keyring_prefix: bool) -> String {
-    if use_go_keyring_prefix {
-        format!(
-            "{GO_KEYRING_BASE64_PREFIX}{}",
-            BASE64_STANDARD.encode(json_bytes)
-        )
-    } else {
-        String::from_utf8_lossy(json_bytes).into_owned()
-    }
-}
-
 fn extract_grok_access_token(raw: &str) -> Option<String> {
     let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
         return None;
@@ -1600,6 +1582,7 @@ pub fn parse_grok_usage_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::antigravity::GO_KEYRING_BASE64_PREFIX;
 
     #[test]
     fn parses_live_agy_usage_json_shape() {

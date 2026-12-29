@@ -78,7 +78,18 @@ enum Commands {
         force_quit: bool,
     },
     /// Run a provider's official CLI login flow
-    Login { provider: ProviderArg },
+    Login {
+        provider: ProviderArg,
+        /// Re-authenticate a saved slot in isolation without touching live Keychain or GUI apps (Antigravity only)
+        #[arg(long)]
+        slot: Option<String>,
+        /// Authenticate in isolation without touching live Keychain or GUI apps (Antigravity only)
+        #[arg(long)]
+        isolated: bool,
+        /// Pass --no-browser to the provider login command (Antigravity only)
+        #[arg(long)]
+        no_browser: bool,
+    },
     /// Set or clear an account's optional manual reset date (RFC3339 or YYYY-MM-DD)
     ResetDate {
         provider: ProviderArg,
@@ -250,8 +261,47 @@ fn main() -> Result<()> {
                 eprintln!("  Warning: {warning}");
             }
         }
-        Commands::Login { provider } => {
+        Commands::Login {
+            provider,
+            slot,
+            isolated,
+            no_browser,
+        } => {
             let prov: Provider = provider.into();
+            if slot.is_some() || isolated {
+                if prov != Provider::Antigravity {
+                    bail!(
+                        "Isolated slot login is currently supported only for Antigravity (requires file-backed token storage)."
+                    );
+                }
+                println!(
+                    "Running isolated Antigravity login (live Antigravity.app and Keychain will not be touched)..."
+                );
+                let view = core.login_antigravity_isolated(slot.as_deref(), no_browser)?;
+                println!(
+                    "Saved isolated Antigravity credentials to slot '{}' (live session untouched).",
+                    view.label
+                );
+                if let Ok(dash) = core.refresh_usage(Some(Provider::Antigravity), true)
+                    && let Some(card) = dash
+                        .providers
+                        .iter()
+                        .find(|c| c.provider == Provider::Antigravity)
+                {
+                    let single = headroom_core::model::DashboardSnapshot {
+                        providers: vec![card.clone()],
+                        worst_level: card.worst_level,
+                        settings: dash.settings,
+                        busy_rex_panes: Vec::new(),
+                    };
+                    print_dashboard(&single);
+                }
+                return Ok(());
+            }
+
+            if no_browser && prov != Provider::Antigravity {
+                bail!("--no-browser is only supported for Antigravity login.");
+            }
             let cmd_str = core.cli_login_command(prov);
             let parts: Vec<&str> = cmd_str.split_whitespace().collect();
             let Some((bin, args)) = parts.split_first() else {
@@ -260,8 +310,12 @@ fn main() -> Result<()> {
             let resolved = headroom_core::process::resolve_cli_binary(bin)
                 .unwrap_or_else(|| std::path::PathBuf::from(bin));
             println!("Running `{cmd_str}`...");
-            let status = Command::new(&resolved)
-                .args(args)
+            let mut cmd = Command::new(&resolved);
+            cmd.args(args);
+            if no_browser {
+                cmd.arg("--no-browser");
+            }
+            let status = cmd
                 .status()
                 .with_context(|| format!("failed to invoke `{bin}`"))?;
             if !status.success() {

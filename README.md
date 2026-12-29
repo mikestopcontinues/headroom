@@ -86,6 +86,7 @@ The `headroom` CLI shares the exact same Rust core and file-locked store as the 
 headroom status                                    # Active accounts, usage & busy Rex panes
 headroom usage --force                             # Force-refresh usage across all accounts
 headroom add antigravity                           # Park current account, sign into a new one & auto-capture
+headroom login antigravity --slot user@example.com # Re-auth a parked Antigravity slot in isolation (app untouched)
 headroom switch claude user@example.com            # Switch account, restart app & idle Rex panes
 headroom reset codex user@example.com              # Redeem an available banked rate-limit reset credit
 headroom rex                                       # Inspect active AI CLI panes in Rex

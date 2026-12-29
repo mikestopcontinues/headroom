@@ -1,6 +1,9 @@
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use fs_err as fs;
 use jiff::Timestamp;
 
 use crate::error::{CoreError, CoreResult};
@@ -14,6 +17,10 @@ use crate::process::{
     DEFAULT_QUIT_TIMEOUT, MacOsProcessController, ProcessController, resolve_cli_binary,
 };
 use crate::providers::adapter_for;
+use crate::providers::antigravity::{
+    antigravity_isolated_token_path, encode_antigravity_keyring_payload,
+    query_agy_status_email_in_home, validate_antigravity_token_json,
+};
 use crate::providers::codex::CODEX_DAEMON_PATTERN;
 use crate::quota::{
     evaluate_usage_level, next_reset_iso_at, normalize_thresholds, tightest_remaining_at,
@@ -21,6 +28,7 @@ use crate::quota::{
 use crate::rex::{CliRexController, RexController};
 use crate::store::{KeychainStore, MacOsKeychain, StorePaths};
 use crate::usage::{LiveUsageFetcher, UsageFetcher};
+use crate::vault::write_slot_secret;
 
 #[derive(uniffi::Object)]
 pub struct HeadroomCore {
@@ -245,6 +253,161 @@ impl HeadroomCore {
             }
         }
         format!("{base}-{}", Timestamp::now().as_second())
+    }
+
+    /// Stores an Antigravity unified OAuth token JSON payload obtained from an isolated
+    /// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` login directly into the encrypted vault without
+    /// modifying live Keychain entries, active slot status, or any saved desktop session files.
+    pub fn save_isolated_antigravity_token(
+        &self,
+        slot_query: Option<&str>,
+        token_json_bytes: &[u8],
+        verified_email: Option<&str>,
+    ) -> CoreResult<AccountView> {
+        validate_antigravity_token_json(token_json_bytes)?;
+        let clean_email = verified_email
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let encoded = encode_antigravity_keyring_payload(token_json_bytes, true);
+
+        self.with_locked_store(|state, settings| {
+            let now_ts = Timestamp::now();
+            let now = now_ts.to_string();
+
+            let target_idx = if let Some(query) = slot_query {
+                let idx = Self::find_account_index(&state.accounts, Provider::Antigravity, query)?;
+                if let (Some(got), Some(expected)) =
+                    (clean_email.as_deref(), state.accounts[idx].email.as_deref())
+                    && !got.eq_ignore_ascii_case(expected)
+                {
+                    return Err(CoreError::Usage {
+                        message: format!(
+                            "Signed in as '{got}', which does not match target slot '{}' ({expected}); no credentials were modified",
+                            state.accounts[idx].label
+                        ),
+                    });
+                }
+                Some(idx)
+            } else {
+                clean_email.as_deref().and_then(|email| {
+                    state.accounts.iter().position(|a| {
+                        a.provider == Provider::Antigravity
+                            && (a
+                                .email
+                                .as_deref()
+                                .is_some_and(|e| e.eq_ignore_ascii_case(email))
+                                || a.label.eq_ignore_ascii_case(email))
+                    })
+                })
+            };
+
+            let view = if let Some(idx) = target_idx {
+                let slot_id = state.accounts[idx].id.clone();
+                write_slot_secret(
+                    &self.paths,
+                    self.keychain.as_ref(),
+                    Provider::Antigravity,
+                    &slot_id,
+                    "unified_credentials",
+                    &encoded,
+                )?;
+                let rec = &mut state.accounts[idx];
+                if rec.email.is_none() && clean_email.is_some() {
+                    rec.email = clean_email;
+                }
+                rec.captured_at_iso = now;
+                Self::to_account_view(rec, settings, now_ts)
+            } else {
+                let label = clean_email
+                    .clone()
+                    .unwrap_or_else(|| "Antigravity Account".to_owned());
+                let slot_id =
+                    Self::make_unique_slot_id(&state.accounts, Provider::Antigravity, &label);
+                write_slot_secret(
+                    &self.paths,
+                    self.keychain.as_ref(),
+                    Provider::Antigravity,
+                    &slot_id,
+                    "unified_credentials",
+                    &encoded,
+                )?;
+                let rec = AccountRecord {
+                    id: slot_id,
+                    provider: Provider::Antigravity,
+                    label,
+                    email: clean_email,
+                    external_account_id: None,
+                    plan_name: None,
+                    manual_reset_at_iso: None,
+                    is_active: false,
+                    captured_at_iso: now,
+                    last_used_at_iso: None,
+                    usage: UsageSnapshot::default(),
+                };
+                let view = Self::to_account_view(&rec, settings, now_ts);
+                state.accounts.push(rec);
+                view
+            };
+
+            Ok((view, true, false))
+        })
+    }
+
+    /// Runs `agy --no-server login` inside an isolated `chmod 0700` temporary `HOME` with
+    /// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so the live Keychain and running `Antigravity.app`
+    /// session/agents are never disturbed, then encrypts the resulting unified OAuth token into
+    /// the target (or newly created parked) Antigravity slot.
+    pub fn login_antigravity_isolated(
+        &self,
+        slot_query: Option<&str>,
+        no_browser: bool,
+    ) -> CoreResult<AccountView> {
+        if let Some(query) = slot_query {
+            self.with_locked_store(|state, _settings| {
+                Self::find_account_index(&state.accounts, Provider::Antigravity, query)?;
+                Ok(((), false, false))
+            })?;
+        }
+
+        let agy_bin = resolve_cli_binary("agy").ok_or_else(|| CoreError::Process {
+            message: "agy CLI not found on PATH".to_owned(),
+        })?;
+
+        let tmp_home = tempfile::tempdir()?;
+        fs::set_permissions(tmp_home.path(), std::fs::Permissions::from_mode(0o700))?;
+
+        let mut cmd = Command::new(&agy_bin);
+        cmd.args(["--no-server", "login"]);
+        if no_browser {
+            cmd.arg("--no-browser");
+        }
+        let status = cmd
+            .env("HOME", tmp_home.path())
+            .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+            .status()
+            .map_err(|err| CoreError::Process {
+                message: format!("Failed to invoke agy login: {err}"),
+            })?;
+        if !status.success() {
+            return Err(CoreError::Process {
+                message: format!("agy login exited with status {status}"),
+            });
+        }
+
+        let token_path = antigravity_isolated_token_path(tmp_home.path());
+        if !token_path.is_file() {
+            return Err(CoreError::Usage {
+                message: format!(
+                    "Isolated agy login succeeded but did not write expected token file at {}",
+                    token_path.display()
+                ),
+            });
+        }
+        let token_bytes = fs::read(&token_path)?;
+        let verified_email = query_agy_status_email_in_home(&agy_bin, tmp_home.path());
+
+        self.save_isolated_antigravity_token(slot_query, &token_bytes, verified_email.as_deref())
     }
 
     fn refresh_usage_with_ttl(
@@ -1040,6 +1203,146 @@ mod tests {
         core.update_settings(settings)?;
         let updated_dash = core.dashboard()?;
         assert_eq!(updated_dash.worst_level, UsageLevel::Caution);
+
+        Ok(())
+    }
+
+    #[test]
+    fn isolated_antigravity_token_updates_parked_slot_and_rejects_email_mismatch() -> CoreResult<()>
+    {
+        use crate::providers::antigravity::{
+            ANTIGRAVITY_KEYCHAIN_ACCOUNT, ANTIGRAVITY_KEYCHAIN_SERVICE,
+            decode_antigravity_keyring_payload,
+        };
+        use crate::vault::read_slot_secret;
+
+        let tmp = tempfile::tempdir()?;
+        let paths = StorePaths::new(tmp.path().join("data"), tmp.path().join("home"));
+        let kc = Arc::new(MemoryKeychain::default());
+        let proc_ctrl = Arc::new(FakeProcess::new(true, false));
+        let rex_ctrl = Arc::new(FakeRex {
+            panes: Vec::new(),
+            restarted: Mutex::new(Vec::new()),
+        });
+        let usage = Arc::new(FakeUsage { remaining: 100.0 });
+        let core = HeadroomCore::with_deps(paths.clone(), kc.clone(), proc_ctrl, rex_ctrl, usage)?;
+
+        // Seed active and parked Antigravity slots plus an existing desktop session on the parked slot.
+        kc.set_generic(
+            ANTIGRAVITY_KEYCHAIN_SERVICE,
+            ANTIGRAVITY_KEYCHAIN_ACCOUNT,
+            "live-active-token",
+        )?;
+        let active_desktop = paths
+            .home_dir
+            .join("Library/Application Support/Antigravity/app_storage.json");
+        atomic_write_bytes(
+            &active_desktop,
+            br#"{"agy.onboarding.lastLoginUsername":"active@example.com"}"#,
+            0o600,
+        )?;
+        let active = core.capture_current_account(Provider::Antigravity, "Active".to_owned())?;
+
+        // Seed a parked slot via state + preserved desktop file.
+        let parked_desktop_file = paths
+            .slot_vault_dir(Provider::Antigravity, "antigravity-parked")
+            .join("desktop/app_storage.json");
+        atomic_write_bytes(&parked_desktop_file, b"preserved-desktop-state", 0o600)?;
+        core.with_locked_store(|state, _| {
+            state.accounts.push(AccountRecord {
+                id: "antigravity-parked".to_owned(),
+                provider: Provider::Antigravity,
+                label: "parked@example.com".to_owned(),
+                email: Some("parked@example.com".to_owned()),
+                external_account_id: None,
+                plan_name: None,
+                manual_reset_at_iso: None,
+                is_active: false,
+                captured_at_iso: "2026-12-22T00:00:00Z".to_owned(),
+                last_used_at_iso: None,
+                usage: UsageSnapshot::default(),
+            });
+            Ok(((), true, false))
+        })?;
+
+        let valid_token =
+            br#"{"token":{"access_token":"parked-access","refresh_token":"parked-refresh"}}"#;
+
+        // Wrong Google account must abort without touching the vault.
+        let mismatch = core.save_isolated_antigravity_token(
+            Some("parked@example.com"),
+            valid_token,
+            Some("active@example.com"),
+        );
+        assert!(mismatch.is_err());
+        assert_eq!(
+            read_slot_secret(
+                &paths,
+                kc.as_ref(),
+                Provider::Antigravity,
+                "antigravity-parked",
+                "unified_credentials"
+            )?,
+            None
+        );
+
+        // Matching account saves encrypted unified_credentials while preserving desktop files,
+        // active status, and live Keychain completely untouched.
+        let updated = core.save_isolated_antigravity_token(
+            Some("parked@example.com"),
+            valid_token,
+            Some("parked@example.com"),
+        )?;
+        assert_eq!(updated.id, "antigravity-parked");
+        assert!(!updated.is_active);
+        assert_eq!(fs::read(&parked_desktop_file)?, b"preserved-desktop-state");
+        assert_eq!(
+            kc.get_generic(ANTIGRAVITY_KEYCHAIN_SERVICE, ANTIGRAVITY_KEYCHAIN_ACCOUNT)?
+                .as_deref(),
+            Some("live-active-token")
+        );
+
+        let stored = read_slot_secret(
+            &paths,
+            kc.as_ref(),
+            Provider::Antigravity,
+            "antigravity-parked",
+            "unified_credentials",
+        )?;
+        let (decoded, was_prefixed) = stored
+            .as_deref()
+            .and_then(decode_antigravity_keyring_payload)
+            .ok_or_else(|| CoreError::Usage {
+                message: "expected stored go-keyring-base64 payload".to_owned(),
+            })?;
+        assert!(was_prefixed);
+        assert_eq!(decoded, valid_token);
+
+        // Active slot remained active.
+        let dash = core.dashboard()?;
+        let agy_card = dash
+            .providers
+            .iter()
+            .find(|c| c.provider == Provider::Antigravity);
+        assert_eq!(
+            agy_card.and_then(|c| c.active_account_id.as_deref()),
+            Some(active.id.as_str())
+        );
+
+        // Isolated login with no --slot creates a new parked slot when email is unseen.
+        let created = core.save_isolated_antigravity_token(
+            None,
+            br#"{"token":{"access_token":"third-access"}}"#,
+            Some("third@example.com"),
+        )?;
+        assert!(!created.is_active);
+        assert_eq!(created.label, "third@example.com");
+
+        // Invalid token JSON is rejected.
+        assert!(
+            core.save_isolated_antigravity_token(Some("parked@example.com"), b"{}", None)
+                .is_err()
+        );
 
         Ok(())
     }
