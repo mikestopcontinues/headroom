@@ -89,14 +89,18 @@ sign_nested_sparkle() {
 if [[ -n "$dev_id" ]]; then
     echo "==> Signing with Developer ID: $dev_id"
     sign_nested_sparkle "$dev_id" "--timestamp"
-    codesign --force --options runtime --timestamp --sign "$dev_id" "$app/Contents/MacOS/cli"
+    codesign --force --options runtime --timestamp --sign "$dev_id" \
+        --identifier "dev.headroom.Headroom.cli" \
+        "$app/Contents/MacOS/cli"
     codesign --force --options runtime --timestamp --sign "$dev_id" \
         --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
         "$app"
 elif [[ -n "$apple_dev" ]]; then
     echo "==> Signing with local Apple Development cert (not distributable outside this Mac)"
     sign_nested_sparkle "$apple_dev" "--timestamp=none"
-    codesign --force --options runtime --timestamp=none --sign "$apple_dev" "$app/Contents/MacOS/cli"
+    codesign --force --options runtime --timestamp=none --sign "$apple_dev" \
+        --identifier "dev.headroom.Headroom.cli" \
+        "$app/Contents/MacOS/cli"
     codesign --force --options runtime --timestamp=none --sign "$apple_dev" \
         --entitlements "$root/apps/macos/Headroom/Headroom.entitlements" \
         "$app"

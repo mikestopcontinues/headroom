@@ -83,7 +83,7 @@ impl Default for LiveUsageFetcher {
         ensure_tls_crypto_provider();
         let client = Client::builder()
             .timeout(HTTP_TIMEOUT)
-            .user_agent("headroom/0.1.0")
+            .user_agent(concat!("headroom/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_else(|_| Client::new());
         Self { client }
