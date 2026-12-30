@@ -62,23 +62,40 @@ function run(argv) {
         Ok(pids)
     }
 
-    fn terminate_bundle_via_jxa(bundle_id: &str, force: bool) -> CoreResult<()> {
-        let method = if force { "forceTerminate" } else { "terminate" };
-        let script = format!(
+    fn terminate_bundle_script(force: bool) -> &'static str {
+        // In JXA's Objective-C bridge, zero-argument NSRunningApplication methods
+        // (`terminate` and `forceTerminate`) are invoked via property access, not `()`.
+        if force {
             r#"
 ObjC.import("AppKit");
-function run(argv) {{
+function run(argv) {
   const bundleId = argv[0];
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(bundleId);
-  for (let i = 0; i < apps.count; i++) {{
-    apps.objectAtIndex(i).{method}();
-  }}
+  for (let i = 0; i < apps.count; i++) {
+    void apps.objectAtIndex(i).forceTerminate;
+  }
   return "ok";
-}}
+}
 "#
-        );
+        } else {
+            r#"
+ObjC.import("AppKit");
+function run(argv) {
+  const bundleId = argv[0];
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(bundleId);
+  for (let i = 0; i < apps.count; i++) {
+    void apps.objectAtIndex(i).terminate;
+  }
+  return "ok";
+}
+"#
+        }
+    }
+
+    fn terminate_bundle_via_jxa(bundle_id: &str, force: bool) -> CoreResult<()> {
+        let script = Self::terminate_bundle_script(force);
         let output = Command::new("/usr/bin/osascript")
-            .args(["-l", "JavaScript", "-e", &script, bundle_id])
+            .args(["-l", "JavaScript", "-e", script, bundle_id])
             .output()
             .map_err(|err| CoreError::Process {
                 message: format!("failed to terminate {bundle_id}: {err}"),
@@ -215,4 +232,20 @@ pub fn resolve_cli_binary(binary: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jxa_terminate_scripts_use_property_access_not_call_syntax() {
+        let graceful = MacOsProcessController::terminate_bundle_script(false);
+        assert!(graceful.contains(".terminate;"));
+        assert!(!graceful.contains(".terminate()"));
+
+        let forced = MacOsProcessController::terminate_bundle_script(true);
+        assert!(forced.contains(".forceTerminate;"));
+        assert!(!forced.contains(".forceTerminate()"));
+    }
 }

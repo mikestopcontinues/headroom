@@ -91,7 +91,7 @@ ObjC.import("AppKit");
 function run(argv) {
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
   for (let i = 0; i < apps.count; i++) {
-    apps.objectAtIndex(i).terminate();
+    void apps.objectAtIndex(i).terminate;
   }
 }
 ' "$bundle_id" >/dev/null 2>&1 || true
