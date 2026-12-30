@@ -152,3 +152,31 @@ import Testing
             == .out
     )
 }
+
+@Test func visibleBarLengthPreservesMinimumBumpAndMonotonicity() {
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: nil, totalLength: 16, minimumBump: 3) == 0
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: 0, totalLength: 16, minimumBump: 3) == 3
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: 1, totalLength: 16, minimumBump: 3) == 3
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: 3.35, totalLength: 16, minimumBump: 3) == 3
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: 50, totalLength: 16, minimumBump: 3) == 8
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: 100, totalLength: 16, minimumBump: 3) == 16
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: -10, totalLength: 120, minimumBump: 5) == 5
+    )
+    #expect(
+        Presentation.visibleBarLength(remainingPercent: 150, totalLength: 120, minimumBump: 5)
+            == 120
+    )
+}

@@ -153,14 +153,19 @@ struct MenuBarLabel: View {
                 cautionThreshold: cautionThreshold,
                 lowThreshold: lowThreshold
             )
-            let fillHeight = rect.height * CGFloat(clamped / 100.0)
-            let visibleFill = (level == .out) ? max(2.5, fillHeight) : fillHeight
-            if visibleFill > 0.5 {
+            let visibleFill = CGFloat(
+                Presentation.visibleBarLength(
+                    remainingPercent: clamped,
+                    totalLength: Double(rect.height),
+                    minimumBump: Double(rect.width)
+                )
+            )
+            if visibleFill > 0 {
                 let fillRect = NSRect(
                     x: rect.minX,
                     y: rect.minY,
                     width: rect.width,
-                    height: min(rect.height, visibleFill)
+                    height: visibleFill
                 )
                 let fillPath = NSBezierPath(
                     roundedRect: fillRect,

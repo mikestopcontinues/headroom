@@ -209,6 +209,21 @@ public enum Presentation {
         return min(100, Int(remainingPercent.rounded()))
     }
 
+    /// Returns the visible fill length for a quota bar, preserving a minimum colored bump for any
+    /// known percentage (including `0%` Out and low single-digit values) while keeping mid/high
+    /// percentages proportional and bounded by `totalLength`.
+    public static func visibleBarLength(
+        remainingPercent: Double?,
+        totalLength: Double,
+        minimumBump: Double
+    ) -> Double {
+        guard let remainingPercent, totalLength > 0 else { return 0 }
+        let clamped = max(0, min(100, remainingPercent))
+        let proportional = totalLength * (clamped / 100.0)
+        let clampedBump = max(0, min(totalLength, minimumBump))
+        return min(totalLength, max(clampedBump, proportional))
+    }
+
     /// Compact countdown matching `3h 42m` / `5d 06h` / `42m` / `<1m` / `Reset` for tabular rows.
     public static func formatCompactDuration(iso: String?, now: Date = Date()) -> String {
         guard let target = parseIsoDate(iso) else { return "--" }

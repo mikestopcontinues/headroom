@@ -6,6 +6,7 @@ import SwiftUI
 struct PopoverView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -189,17 +190,22 @@ struct PopoverView: View {
     }
 
     private func warningFooter(text: String, isError: Bool) -> some View {
-        HStack(spacing: 6) {
+        let alertColor = ThemeColors.systemColor(
+            isError ? .systemRed : .systemOrange,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
+        return HStack(spacing: 6) {
             Image(
                 systemName: isError
                     ? "exclamationmark.triangle.fill" : "info.circle.fill"
             )
             .font(.caption)
-            .foregroundStyle(isError ? Color.red : Color.orange)
+            .foregroundStyle(alertColor)
 
             Text(text)
                 .font(.caption)
-                .foregroundStyle(isError ? Color.red : Color.primary.opacity(0.88))
+                .foregroundStyle(isError ? alertColor : Color.primary.opacity(0.88))
                 .lineLimit(2)
 
             Spacer(minLength: 4)
@@ -225,7 +231,13 @@ struct PopoverView: View {
                 systemImage: "exclamationmark.triangle.fill"
             )
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.orange)
+            .foregroundStyle(
+                ThemeColors.systemColor(
+                    .systemOrange,
+                    colorScheme: colorScheme,
+                    contrast: colorSchemeContrast
+                )
+            )
 
             Text(
                 "\(pending.actionDescription) aborted safely. Close open dialogs or force quit."
@@ -388,7 +400,7 @@ private struct AccountRowView: View {
                             if account.isActive {
                                 ZStack {
                                     Circle()
-                                        .fill(colorScheme == .dark ? Color.white : Color.primary)
+                                        .fill(colorScheme == .dark ? Color.white : Color.black)
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 7.5, weight: .bold))
                                         .foregroundStyle(
@@ -561,6 +573,9 @@ private struct AccountRowView: View {
 }
 
 private struct MeterRowView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let window: QuotaWindow
     let cautionThreshold: UInt8
     let lowThreshold: UInt8
@@ -621,15 +636,18 @@ private struct MeterRowView: View {
         switch level {
         case .healthy, .caution, .unknown:
             return .primary
-        case .low:
-            return .orange
-        case .out:
-            return .red
+        case .low, .out:
+            return ThemeColors.meterColor(
+                for: level,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
         }
     }
 }
 
 private struct CapacityBar: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
@@ -643,16 +661,20 @@ private struct CapacityBar: View {
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let fillFraction = max(0, min(1, (remainingPercent ?? 0) / 100.0))
-            let fillWidth = width * fillFraction
-            let visibleWidth = min(width, (level == .out) ? max(4, fillWidth) : fillWidth)
+            let visibleWidth = CGFloat(
+                Presentation.visibleBarLength(
+                    remainingPercent: remainingPercent,
+                    totalLength: Double(width),
+                    minimumBump: 5
+                )
+            )
 
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Color.primary.opacity(trackOpacity))
                     .frame(height: 5)
 
-                if remainingPercent != nil {
+                if visibleWidth > 0 {
                     Capsule()
                         .fill(barColor)
                         .frame(width: visibleWidth, height: 5)
@@ -669,18 +691,11 @@ private struct CapacityBar: View {
     }
 
     private var barColor: Color {
-        switch level {
-        case .healthy:
-            return .green
-        case .caution:
-            return .yellow
-        case .low:
-            return .orange
-        case .out:
-            return .red
-        case .unknown:
-            return .secondary
-        }
+        ThemeColors.meterColor(
+            for: level,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
     }
 }
 

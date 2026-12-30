@@ -6,6 +6,8 @@ import SwiftUI
 struct SettingsView: View {
     let model: AppModel
     let updater: UpdaterController
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private static let meterColumns = [
         GridItem(.flexible(), alignment: .leading),
@@ -146,7 +148,13 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(.yellow)
+                            .fill(
+                                ThemeColors.meterColor(
+                                    for: .caution,
+                                    colorScheme: colorScheme,
+                                    contrast: colorSchemeContrast
+                                )
+                            )
                             .frame(width: 8, height: 8)
                         Text("Caution")
                     }
@@ -176,7 +184,13 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(.orange)
+                            .fill(
+                                ThemeColors.meterColor(
+                                    for: .low,
+                                    colorScheme: colorScheme,
+                                    contrast: colorSchemeContrast
+                                )
+                            )
                             .frame(width: 8, height: 8)
                         Text("Low")
                     }
@@ -189,7 +203,13 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(.red)
+                            .fill(
+                                ThemeColors.meterColor(
+                                    for: .out,
+                                    colorScheme: colorScheme,
+                                    contrast: colorSchemeContrast
+                                )
+                            )
                             .frame(width: 8, height: 8)
                         Text("Out")
                     }
