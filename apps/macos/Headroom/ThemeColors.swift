@@ -2,45 +2,40 @@ import AppKit
 import HeadroomCore
 import SwiftUI
 
-/// Resolves Apple system semantic colors into concrete sRGB `Color` values for the active
-/// appearance so macOS `MenuBarExtra(.window)` vibrancy (`plusLighter` / `plusDarker`) never
-/// hue-shifts `.orange` into yellow or washes out `.green` / `.red` status meters.
+/// Keeps `.green`, `.yellow`, and `.red` on native SwiftUI vibrant system colors, and lifts
+/// Apple's Dark Mode `NSColor.systemOrange` slightly toward white (preserving its exact hue angle)
+/// so it harmonizes with vibrant Dark Mode glass without `plusLighter` shifting `.orange` to yellow.
 enum ThemeColors {
-    static func systemColor(
-        _ nsColor: NSColor,
+    static func nonVibrantOrange(
         colorScheme: ColorScheme,
         contrast: ColorSchemeContrast
     ) -> Color {
-        let appearanceName: NSAppearance.Name
-        switch (colorScheme, contrast) {
-        case (.dark, .increased):
-            appearanceName = .accessibilityHighContrastDarkAqua
-        case (.dark, _):
-            appearanceName = .darkAqua
-        case (_, .increased):
-            appearanceName = .accessibilityHighContrastAqua
-        default:
-            appearanceName = .aqua
+        guard colorScheme == .dark else {
+            return .orange
         }
+
+        let appearanceName: NSAppearance.Name =
+            contrast == .increased ? .accessibilityHighContrastDarkAqua : .darkAqua
 
         var resolved: NSColor?
         if let appearance = NSAppearance(named: appearanceName) {
             appearance.performAsCurrentDrawingAppearance {
-                resolved = nsColor.usingColorSpace(.sRGB)
+                resolved = NSColor.systemOrange.usingColorSpace(.sRGB)
             }
         } else {
-            resolved = nsColor.usingColorSpace(.sRGB)
+            resolved = NSColor.systemOrange.usingColorSpace(.sRGB)
         }
 
-        guard let resolved else {
-            return Color(nsColor: nsColor)
+        guard let base = resolved else {
+            return .orange
         }
 
+        let lifted = base.blended(withFraction: 0.24, of: .white) ?? base
         return Color(
-            red: Double(resolved.redComponent),
-            green: Double(resolved.greenComponent),
-            blue: Double(resolved.blueComponent),
-            opacity: Double(resolved.alphaComponent)
+            red: Double(lifted.redComponent),
+            green: Double(lifted.greenComponent),
+            blue: Double(lifted.blueComponent),
+            opacity: Double(lifted.alphaComponent)
         )
     }
 
@@ -51,13 +46,13 @@ enum ThemeColors {
     ) -> Color {
         switch level {
         case .healthy:
-            return systemColor(.systemGreen, colorScheme: colorScheme, contrast: contrast)
+            return .green
         case .caution:
-            return systemColor(.systemYellow, colorScheme: colorScheme, contrast: contrast)
+            return .yellow
         case .low:
-            return systemColor(.systemOrange, colorScheme: colorScheme, contrast: contrast)
+            return nonVibrantOrange(colorScheme: colorScheme, contrast: contrast)
         case .out:
-            return systemColor(.systemRed, colorScheme: colorScheme, contrast: contrast)
+            return .red
         case .unknown:
             return .secondary
         }

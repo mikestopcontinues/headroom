@@ -190,8 +190,7 @@ struct PopoverView: View {
     }
 
     private func warningFooter(text: String, isError: Bool) -> some View {
-        let alertColor = ThemeColors.systemColor(
-            isError ? .systemRed : .systemOrange,
+        let infoColor = ThemeColors.nonVibrantOrange(
             colorScheme: colorScheme,
             contrast: colorSchemeContrast
         )
@@ -201,11 +200,11 @@ struct PopoverView: View {
                     ? "exclamationmark.triangle.fill" : "info.circle.fill"
             )
             .font(.caption)
-            .foregroundStyle(alertColor)
+            .foregroundStyle(isError ? Color.red : infoColor)
 
             Text(text)
                 .font(.caption)
-                .foregroundStyle(isError ? alertColor : Color.primary.opacity(0.88))
+                .foregroundStyle(isError ? Color.red : Color.primary.opacity(0.88))
                 .lineLimit(2)
 
             Spacer(minLength: 4)
@@ -232,8 +231,7 @@ struct PopoverView: View {
             )
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(
-                ThemeColors.systemColor(
-                    .systemOrange,
+                ThemeColors.nonVibrantOrange(
                     colorScheme: colorScheme,
                     contrast: colorSchemeContrast
                 )
